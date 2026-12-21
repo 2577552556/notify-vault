@@ -697,6 +697,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         menu.addItem(monitorStatusMenuItem)
 
         menu.addItem(NSMenuItem.separator())
+        menu.addItem(withTitle: "发送测试通知", action: #selector(sendTestDesktopNotification), keyEquivalent: "")
         menu.addItem(withTitle: "偏好设置 (服务器/Token)...", action: #selector(openPreferences), keyEquivalent: ",")
         menu.addItem(withTitle: "在浏览器中打开", action: #selector(openInBrowser), keyEquivalent: "")
         menu.addItem(NSMenuItem.separator())
@@ -751,21 +752,44 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "vaultBridge", let body = message.body as? [String: Any] else { return }
+        if let action = body["action"] as? String, action == "test_notification" {
+            sendTestDesktopNotification()
+            return
+        }
         if let unread = body["unread"] as? Int {
             updateStatusBarBadge(unread)
         }
+        let alertObj = (body["latest_unread_alert"] as? [String: Any]) ?? (body["latest_unread_high"] as? [String: Any])
         if MacVaultPrefs.shared.alertsEnabled,
-           let high = body["latest_unread_high"] as? [String: Any],
+           let high = alertObj,
            let highID = high["id"] as? String,
            !highID.isEmpty,
            highID != lastAlertedHighID {
             let isFirstSeen = lastAlertedHighID.isEmpty
             lastAlertedHighID = highID
             if !isFirstSeen {
-                let title = (high["title"] as? String) ?? "高优先级提醒"
+                let title = (high["title"] as? String) ?? "重要提醒"
                 let summary = (high["summary"] as? String) ?? ""
                 let group = (high["group_key"] as? String) ?? ""
                 postDesktopNotification(title: group.isEmpty ? title : "[\(group)] \(title)", body: summary)
+            }
+        }
+    }
+
+    @objc private func sendTestDesktopNotification() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+            DispatchQueue.main.async {
+                if granted {
+                    self.postDesktopNotification(
+                        title: "Notify Vault 通知已开启",
+                        body: "新取件码、AI 等决策及高优先消息将实时弹窗提醒你。"
+                    )
+                } else {
+                    let alert = NSAlert()
+                    alert.messageText = "未获得系统通知权限"
+                    alert.informativeText = "请前往 macOS「系统设置 → 通知 → 关键信息库」中开启「允许通知」。"
+                    alert.runModal()
+                }
             }
         }
     }
@@ -777,6 +801,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         content.sound = .default
         let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound, .badge])
     }
 
     func userNotificationCenter(

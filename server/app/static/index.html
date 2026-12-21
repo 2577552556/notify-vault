@@ -919,6 +919,7 @@
         <button class="ghost" style="padding:4px 10px;font-size:12.5px" onclick="closeMobileMore()">关闭</button>
       </div>
       <div class="m-sheet-group">
+        <button class="m-sheet-item" onclick="closeMobileMore();enableSystemNotifications()"><span>🔔 开启 / 测试系统通知</span><span style="color:#9ca3af" id="mNotifState">›</span></button>
         <button class="m-sheet-item" onclick="closeMobileMore();openAIRulesModal()"><span>🧠 AI 分类规则与一键重分类</span><span style="color:#9ca3af">›</span></button>
         <button class="m-sheet-item" onclick="closeMobileMore();switchView('raw')"><span>📄 完整原始记录</span><span style="color:#9ca3af">›</span></button>
         <button class="m-sheet-item" onclick="closeMobileMore();switchView('guide')"><span>⚡ iPhone 快捷指令接入向导</span><span style="color:#9ca3af">›</span></button>
@@ -993,6 +994,7 @@ let showRawDigest = false;
 let pastedManualFile = null;
 let lastStatsSig = '';
 let lastProcessingCount = 0;
+let lastWebAlertId = '';
 let pollTimer = null;
 let searchTimer = null;
 let loggedUser = '';
@@ -1314,16 +1316,80 @@ async function loadStats() {
   lastStatsSig = `${st.total_useful}|${st.total_noise}|${unread}|${proc}|${todos}`;
   lastProcessingCount = proc;
 
-  // Notify macOS native shell (menu bar badge + high-priority desktop alerts)
+  // Sync iOS PWA / browser app icon badge count
   try {
-    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.vaultBridge) {
+    if (navigator.setAppBadge) {
+      if (unread > 0) navigator.setAppBadge(unread).catch(() => {});
+      else if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
+    }
+  } catch {}
+
+  const alertItem = st.latest_unread_alert || st.latest_unread_high || null;
+
+  // Notify macOS native shell (menu bar badge + desktop alerts)
+  const hasMacBridge = Boolean(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.vaultBridge);
+  try {
+    if (hasMacBridge) {
       window.webkit.messageHandlers.vaultBridge.postMessage({
         unread,
         pending_todos: todos,
-        latest_unread_high: st.latest_unread_high || null
+        latest_unread_high: alertItem,
+        latest_unread_alert: alertItem,
+        latest_unread: st.latest_unread || null
       });
     }
   } catch {}
+
+  // Browser / iOS PWA system notification (skip when inside macOS native wrapper to avoid duplicates)
+  if (!hasMacBridge && alertItem && alertItem.id && alertItem.id !== lastWebAlertId) {
+    const firstSeen = !lastWebAlertId;
+    lastWebAlertId = alertItem.id;
+    if (!firstSeen) {
+      showWebNotification(
+        alertItem.group_key ? `[${alertItem.group_key}] ${alertItem.title}` : alertItem.title,
+        alertItem.summary || '收到新的重要提醒'
+      );
+    }
+  }
+}
+
+async function showWebNotification(title, body) {
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  try {
+    if (navigator.serviceWorker) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && reg.showNotification) {
+        await reg.showNotification(title, {
+          body,
+          icon: '/icons/icon-192.png',
+          badge: '/icons/icon-192.png',
+          tag: 'notify-vault-' + Date.now(),
+          data: { url: '/' }
+        });
+        return;
+      }
+    }
+    new Notification(title, { body, icon: '/icons/icon-192.png' });
+  } catch {}
+}
+
+async function enableSystemNotifications() {
+  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.vaultBridge) {
+    window.webkit.messageHandlers.vaultBridge.postMessage({ action: 'test_notification' });
+    toast('已发送 macOS 测试通知');
+    return;
+  }
+  if (typeof Notification === 'undefined') {
+    toast('当前浏览器环境不支持系统通知（iPhone PWA 需使用 HTTPS 域名并添加到主屏幕）');
+    return;
+  }
+  const perm = await Notification.requestPermission();
+  if (perm === 'granted') {
+    await showWebNotification('Notify Vault 通知已开启', '新取件码、AI 等决策及高优先消息将实时提醒你。');
+    toast('系统通知已开启');
+  } else {
+    toast('未获得通知权限，请在系统设置中允许通知');
+  }
 }
 
 async function loadGroups() {

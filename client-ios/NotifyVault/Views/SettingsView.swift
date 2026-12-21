@@ -73,6 +73,21 @@ struct SettingsView: View {
                         Label("修改登录密码", systemImage: "key.fill")
                             .foregroundStyle(.primary)
                     }
+
+                    Button {
+                        Task {
+                            let granted = await VaultNotificationManager.shared.requestAuthorization()
+                            if granted {
+                                VaultNotificationManager.shared.postLocalNotification(
+                                    title: "Notify Vault 通知已开启",
+                                    body: "新取件码、AI 等决策及高优先消息将实时提醒你。"
+                                )
+                            }
+                        }
+                    } label: {
+                        Label("开启 / 测试系统通知提醒", systemImage: "bell.badge.fill")
+                            .foregroundStyle(.primary)
+                    }
                 }
 
                 // Capture & Integrations

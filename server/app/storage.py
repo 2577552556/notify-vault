@@ -1751,8 +1751,22 @@ def get_stats() -> dict[str, Any]:
             done = set(json.loads(r["completed_actions_json"] or "[]"))
             pending_todos += sum(1 for a in acts if a not in done)
 
-        latest_high = conn.execute(
-            "SELECT id, title, summary, group_key, created_at FROM items WHERE is_noise = 0 AND importance = 'high' AND is_read = 0 ORDER BY created_at DESC LIMIT 1"
+        latest_alert = conn.execute(
+            """
+            SELECT id, title, summary, group_key, domain, category, intent, importance, created_at
+            FROM items
+            WHERE is_noise = 0 AND status = 'ready' AND is_read = 0
+              AND (importance = 'high' OR intent = 'act_now' OR category IN ('pickup', 'dev_blocked'))
+            ORDER BY created_at DESC LIMIT 1
+            """
+        ).fetchone()
+        latest_unread = conn.execute(
+            """
+            SELECT id, title, summary, group_key, domain, category, intent, importance, created_at
+            FROM items
+            WHERE is_noise = 0 AND status = 'ready' AND is_read = 0
+            ORDER BY created_at DESC LIMIT 1
+            """
         ).fetchone()
 
         return {
@@ -1767,7 +1781,9 @@ def get_stats() -> dict[str, Any]:
             "total_tokens": int(tokens),
             "by_category": by_cat,
             "by_source": by_src,
-            "latest_unread_high": dict(latest_high) if latest_high else None,
+            "latest_unread_high": dict(latest_alert) if latest_alert else None,
+            "latest_unread_alert": dict(latest_alert) if latest_alert else None,
+            "latest_unread": dict(latest_unread) if latest_unread else None,
         }
     finally:
         conn.close()

@@ -11,10 +11,15 @@ struct NotifyVaultApp: App {
                 .environmentObject(store)
                 .tint(VaultTheme.green)
                 .task {
+                    VaultNotificationManager.shared.configureAndRequestAuthorization()
                     await store.boot()
+                    VaultNotificationManager.shared.updateBadgeCount(store.unreadBadgeCount)
                     if store.isAuthenticated && store.isLocked {
                         await store.unlockWithBiometrics()
                     }
+                }
+                .onChange(of: store.unreadBadgeCount) { _, newCount in
+                    VaultNotificationManager.shared.updateBadgeCount(newCount)
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     store.handleScenePhase(newPhase)

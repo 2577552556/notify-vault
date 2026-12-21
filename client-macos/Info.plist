@@ -24,6 +24,8 @@
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSUserNotificationAlertStyle</key>
+    <string>alert</string>
     <key>VaultServerURL</key>
     <string>http://127.0.0.1:8000/</string>
     <key>NSAppTransportSecurity</key>

@@ -1,5 +1,47 @@
 import Foundation
 import LocalAuthentication
+import UserNotifications
+
+public final class VaultNotificationManager: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    public static let shared = VaultNotificationManager()
+
+    private override init() {
+        super.init()
+    }
+
+    public func configureAndRequestAuthorization() {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    public func requestAuthorization() async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        return (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+    }
+
+    public func postLocalNotification(title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+    }
+
+    public func updateBadgeCount(_ count: Int) {
+        UNUserNotificationCenter.current().setBadgeCount(max(0, count)) { _ in }
+    }
+
+    public func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound, .badge])
+    }
+}
 
 public enum BiometricType: Sendable {
     case faceID
