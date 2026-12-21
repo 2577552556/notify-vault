@@ -33,7 +33,7 @@ struct ItemBubbleCard: View {
         self.onEdit = onEdit
         self.onRetry = onRetry
         self.onDelete = onDelete
-        self._isExpanded = State(initialValue: !compactByDefault || !item.isRead)
+        self._isExpanded = State(initialValue: !compactByDefault)
     }
 
     var body: some View {

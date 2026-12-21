@@ -57,11 +57,16 @@ public struct VaultItem: Codable, Identifiable, Hashable, Sendable {
     public let dayKey: String
     public var title: String
     public var summary: String
+    public var domain: String
+    public var domainLabel: String
     public var category: String
     public var categoryLabel: String
+    public var intent: String
+    public var intentLabel: String
     public var importance: String
     public var isNoise: Bool
     public var isRead: Bool
+    public var isHandled: Bool
     public var status: String
     public var errorMessage: String
     public let keyPoints: [String]
@@ -75,7 +80,7 @@ public struct VaultItem: Codable, Identifiable, Hashable, Sendable {
     public let tokensUsed: Int
 
     enum CodingKeys: String, CodingKey {
-        case id, source, sender, title, summary, category, importance, entities, tags, model, status
+        case id, source, sender, title, summary, domain, category, intent, importance, entities, tags, model, status
         case sourceLabel = "source_label"
         case appName = "app_name"
         case projectName = "project_name"
@@ -85,9 +90,12 @@ public struct VaultItem: Codable, Identifiable, Hashable, Sendable {
         case receivedAt = "received_at"
         case createdAt = "created_at"
         case dayKey = "day_key"
+        case domainLabel = "domain_label"
         case categoryLabel = "category_label"
+        case intentLabel = "intent_label"
         case isNoise = "is_noise"
         case isRead = "is_read"
+        case isHandled = "is_handled"
         case errorMessage = "error_message"
         case keyPoints = "key_points"
         case actionItems = "action_items"
@@ -113,11 +121,16 @@ public struct VaultItem: Codable, Identifiable, Hashable, Sendable {
         dayKey = (try? c.decode(String.self, forKey: .dayKey)) ?? ""
         title = (try? c.decode(String.self, forKey: .title)) ?? "未命名记录"
         summary = (try? c.decode(String.self, forKey: .summary)) ?? ""
-        category = (try? c.decode(String.self, forKey: .category)) ?? "other"
+        domain = (try? c.decode(String.self, forKey: .domain)) ?? "life"
+        domainLabel = (try? c.decode(String.self, forKey: .domainLabel)) ?? domain
+        category = (try? c.decode(String.self, forKey: .category)) ?? "memo"
         categoryLabel = (try? c.decode(String.self, forKey: .categoryLabel)) ?? category
+        intent = (try? c.decode(String.self, forKey: .intent)) ?? "fyi"
+        intentLabel = (try? c.decode(String.self, forKey: .intentLabel)) ?? intent
         importance = (try? c.decode(String.self, forKey: .importance)) ?? "medium"
         isNoise = (try? c.decode(Bool.self, forKey: .isNoise)) ?? false
         isRead = (try? c.decode(Bool.self, forKey: .isRead)) ?? false
+        isHandled = (try? c.decode(Bool.self, forKey: .isHandled)) ?? false
         status = (try? c.decode(String.self, forKey: .status)) ?? "ready"
         errorMessage = (try? c.decode(String.self, forKey: .errorMessage)) ?? ""
         keyPoints = (try? c.decode([String].self, forKey: .keyPoints)) ?? []
@@ -146,11 +159,16 @@ public struct VaultItem: Codable, Identifiable, Hashable, Sendable {
         dayKey: String = "",
         title: String,
         summary: String,
-        category: String = "other",
-        categoryLabel: String = "其他记录",
+        domain: String = "life",
+        domainLabel: String = "生活日常",
+        category: String = "memo",
+        categoryLabel: String = "个人备忘 / 资料",
+        intent: String = "fyi",
+        intentLabel: String = "知悉归档",
         importance: String = "medium",
         isNoise: Bool = false,
         isRead: Bool = false,
+        isHandled: Bool = false,
         status: String = "ready",
         errorMessage: String = "",
         keyPoints: [String] = [],
@@ -177,11 +195,16 @@ public struct VaultItem: Codable, Identifiable, Hashable, Sendable {
         self.dayKey = dayKey
         self.title = title
         self.summary = summary
+        self.domain = domain
+        self.domainLabel = domainLabel
         self.category = category
         self.categoryLabel = categoryLabel
+        self.intent = intent
+        self.intentLabel = intentLabel
         self.importance = importance
         self.isNoise = isNoise
         self.isRead = isRead
+        self.isHandled = isHandled
         self.status = status
         self.errorMessage = errorMessage
         self.keyPoints = keyPoints
@@ -483,19 +506,58 @@ public struct CodeEntry: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public let itemID: String
     public let code: String
+    public let codeType: String
     public let title: String
     public let summary: String
     public let appName: String
     public let sender: String
     public let groupKey: String
     public let locations: [String]
+    public let isHandled: Bool
     public let createdAt: String
 
     enum CodingKeys: String, CodingKey {
         case id, code, title, summary, sender, locations
         case itemID = "item_id"
+        case codeType = "code_type"
         case appName = "app_name"
         case groupKey = "group_key"
+        case isHandled = "is_handled"
+        case createdAt = "created_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        itemID = (try? c.decode(String.self, forKey: .itemID)) ?? ""
+        code = (try? c.decode(String.self, forKey: .code)) ?? ""
+        codeType = (try? c.decode(String.self, forKey: .codeType)) ?? "pickup"
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        summary = (try? c.decode(String.self, forKey: .summary)) ?? ""
+        appName = (try? c.decode(String.self, forKey: .appName)) ?? ""
+        sender = (try? c.decode(String.self, forKey: .sender)) ?? ""
+        groupKey = (try? c.decode(String.self, forKey: .groupKey)) ?? ""
+        locations = (try? c.decode([String].self, forKey: .locations)) ?? []
+        isHandled = (try? c.decode(Bool.self, forKey: .isHandled)) ?? false
+        createdAt = (try? c.decode(String.self, forKey: .createdAt)) ?? ""
+    }
+}
+
+public struct DecisionEntry: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let itemID: String
+    public let title: String
+    public let summary: String
+    public let groupKey: String
+    public let importance: String
+    public let isHandled: Bool
+    public let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, summary, importance
+        case itemID = "item_id"
+        case groupKey = "group_key"
+        case isHandled = "is_handled"
         case createdAt = "created_at"
     }
 }
@@ -522,8 +584,26 @@ public struct ScheduleEntry: Codable, Identifiable, Hashable, Sendable {
 }
 
 public struct CodesAndSchedulesResponse: Codable, Sendable {
+    public let pickupCodes: [CodeEntry]
+    public let orderCodes: [CodeEntry]
     public let codes: [CodeEntry]
+    public let decisions: [DecisionEntry]
     public let schedules: [ScheduleEntry]
+
+    enum CodingKeys: String, CodingKey {
+        case codes, decisions, schedules
+        case pickupCodes = "pickup_codes"
+        case orderCodes = "order_codes"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        codes = (try? c.decode([CodeEntry].self, forKey: .codes)) ?? []
+        pickupCodes = (try? c.decode([CodeEntry].self, forKey: .pickupCodes)) ?? codes
+        orderCodes = (try? c.decode([CodeEntry].self, forKey: .orderCodes)) ?? []
+        decisions = (try? c.decode([DecisionEntry].self, forKey: .decisions)) ?? []
+        schedules = (try? c.decode([ScheduleEntry].self, forKey: .schedules)) ?? []
+    }
 }
 
 public struct ChatMessage: Identifiable, Hashable, Sendable {
@@ -837,26 +917,36 @@ public struct VaultFilter: Equatable, Sendable {
 // MARK: - Option Catalogs
 
 public struct VaultCatalog {
+    public static let domains: [(code: String, label: String)] = [
+        ("", "全部场景"),
+        ("life", "生活日常"),
+        ("dev", "AI / 开发"),
+    ]
+
     public static let categories: [(code: String, label: String)] = [
         ("", "全部"),
-        ("schedule", "日程"),
-        ("todo", "待办"),
-        ("finance", "财务"),
-        ("order", "订单"),
-        ("note", "备忘"),
-        ("contact", "联系"),
-        ("other", "其他"),
+        ("pickup", "取件码"),
+        ("delivery", "快递订单"),
+        ("finance", "账单财务"),
+        ("schedule", "日程出行"),
+        ("social", "人际消息"),
+        ("memo", "备忘资料"),
+        ("dev_blocked", "AI等决策"),
+        ("dev_done", "开发完成"),
+        ("dev_doc", "方案学习"),
     ]
 
     public static let editableCategories: [(code: String, label: String)] = [
-        ("schedule", "日程与约定"),
-        ("todo", "待办事项"),
-        ("finance", "账单与财务"),
-        ("order", "快递与订单"),
-        ("note", "备忘与笔记"),
-        ("contact", "联系人与信息"),
-        ("other", "其他记录"),
-        ("verification_or_ad", "验证码/广告噪音"),
+        ("pickup", "取件 / 取餐码"),
+        ("delivery", "快递 / 订单"),
+        ("finance", "账单 / 财务"),
+        ("schedule", "日程 / 出行"),
+        ("social", "重要人际消息"),
+        ("memo", "个人备忘 / 资料"),
+        ("dev_blocked", "AI 等你决策"),
+        ("dev_done", "开发进度 / 已完成"),
+        ("dev_doc", "方案 / 审计 / 学习"),
+        ("noise", "验证码 / 广告噪音"),
     ]
 
     public static let sources: [(code: String, label: String)] = [

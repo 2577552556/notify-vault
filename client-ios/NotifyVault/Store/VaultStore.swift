@@ -22,7 +22,10 @@ public final class VaultStore: ObservableObject {
     @Published public var loadingGroupKeys: Set<String> = []
     @Published public var stats: VaultStats?
     @Published public var todos: [TodoEntry] = []
+    @Published public var pickupCodes: [CodeEntry] = []
+    @Published public var orderCodes: [CodeEntry] = []
     @Published public var codes: [CodeEntry] = []
+    @Published public var decisions: [DecisionEntry] = []
     @Published public var schedules: [ScheduleEntry] = []
     @Published public var pendingQueueCount: Int = 0
     @Published public var filter = VaultFilter()
@@ -409,22 +412,45 @@ public final class VaultStore: ObservableObject {
             cache.saveTodos(t.todos)
         }
         if let cs = try? await codesTask {
+            pickupCodes = cs.pickupCodes
+            orderCodes = cs.orderCodes
             codes = cs.codes
+            decisions = cs.decisions
             schedules = cs.schedules
             cache.saveCodesAndSchedules(cs)
         }
         updateWidgetSnapshot()
     }
 
+    public func setItemsHandledState(ids: [String], isHandled: Bool) async {
+        guard !ids.isEmpty, let token = creds.sessionToken else { return }
+        do {
+            try await api.markItemsHandled(baseURL: serverURL, token: token, itemIDs: ids, isHandled: isHandled)
+            await loadActionHub()
+            for key in itemsByGroup.keys {
+                if var list = itemsByGroup[key] {
+                    for idx in list.indices where ids.contains(list[idx].id) {
+                        list[idx].isHandled = isHandled
+                    }
+                    itemsByGroup[key] = list
+                }
+            }
+        } catch {
+            await handleAPIError(error)
+        }
+    }
+
     private func updateWidgetSnapshot() {
         let openTodos = todos.filter { !$0.completed }
+        let activePickups = pickupCodes.filter { !$0.isHandled }
+        let pendingDecisionTitle = decisions.first(where: { !$0.isHandled })?.title
         let snapshot = WidgetSnapshot(
             updatedAt: Date(),
             unreadCount: unreadBadgeCount,
             pendingTodoCount: pendingTodoBadgeCount,
             topTodos: Array(openTodos.prefix(4)),
-            topCodes: Array(codes.prefix(4)),
-            latestHighTitle: groups.first(where: { $0.highCount > 0 })?.preview
+            topCodes: Array(activePickups.prefix(4)),
+            latestHighTitle: pendingDecisionTitle ?? groups.first(where: { $0.highCount > 0 })?.preview
         )
         cache.saveWidgetSnapshot(snapshot)
     }

@@ -528,6 +528,59 @@
         padding-top: env(safe-area-inset-top);
       }
       .ai-composer { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+      #toast { bottom: calc(74px + env(safe-area-inset-bottom)); }
+      #view-actions .topbar, #view-digest .topbar {
+        flex-direction: column; align-items: stretch; gap: 8px;
+        padding: calc(8px + env(safe-area-inset-top)) 12px 10px;
+      }
+      #view-actions .seg-tabs {
+        width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+      }
+      #view-actions .seg-tab {
+        padding: 6px 4px; font-size: 12px; text-align: center; white-space: nowrap;
+      }
+      #view-digest .topbar > div:last-child {
+        display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+      }
+      .card-foot { flex-wrap: wrap; gap: 8px; }
+      .card-foot button { min-height: 34px; padding: 5px 10px !important; font-size: 12.5px !important; }
+    }
+
+    /* Native macOS & iOS Dark Mode */
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #161618;
+        --panel: #1e1e22;
+        --side: #1c1c1e;
+        --hover: #2c2c2e;
+        --active: #343438;
+        --border: #2e2e32;
+        --text: #f3f4f6;
+        --muted: #9ca3af;
+        --user-bubble: #1b5e36;
+      }
+      body, #loginView { background: var(--bg); color: var(--text); }
+      .login-card, .panel-card, .item-card, .ai-drawer, .modal-box, .m-sheet-group, .m-sheet-item {
+        background: var(--panel); color: var(--text); border-color: var(--border);
+      }
+      .topbar, .side-head, .m-list-header, .ai-head, .filter-panel, .side-footer {
+        background: #1c1c1e; border-color: var(--border); color: var(--text);
+      }
+      .m-sheet { background: #161618; }
+      .conv-col, .conv-row { background: var(--side); border-color: var(--border); }
+      .conv-row:hover { background: var(--hover); }
+      .conv-row.selected { background: var(--active); }
+      input, select, textarea, .search-input, .flt-toggle, button.ghost, button.subtle {
+        background: #27272a; color: var(--text); border-color: #3f3f46;
+      }
+      .chip, .ent-pill, .qchip, .flt-pill, .qp-chip {
+        background: #27272a; color: #d4d4d8; border-color: #3f3f46;
+      }
+      .raw-box, .md-pre { background: #121214; color: #e5e7eb; border-color: var(--border); }
+      .ai-bubble { background: #27272a; color: var(--text); }
+      .ai-msg.user .ai-bubble { background: var(--user-bubble); color: #ecfdf5; }
+      .rail { background: rgba(24, 24, 27, 0.94); border-color: var(--border); }
+      .m-list-title, .m-hdr-btn { color: var(--text); }
     }
   </style>
 </head>
@@ -608,8 +661,8 @@
       <div class="m-list-header">
         <div class="m-list-title">关键信息库</div>
         <div class="m-hdr-actions">
+          <button class="m-hdr-btn" onclick="openPickupCodes()" style="color:var(--green-dark);font-weight:600">📦 取件码</button>
           <button class="m-hdr-btn" onclick="refreshAll(true)">刷新</button>
-          <button class="m-hdr-btn" onclick="openMobileMore()">更多</button>
         </div>
       </div>
       <div id="iosInstallBanner" class="m-install-banner">
@@ -875,18 +928,38 @@
         <div class="form-row"><label>开发项目名（仅开发工具）</label><input id="editProj" /></div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-        <div class="form-row"><label>发件人</label><input id="editSender" /></div>
+        <div class="form-row">
+          <label>场景域</label>
+          <select id="editDomain">
+            <option value="life">🏠 生活日常</option>
+            <option value="dev">🤖 AI / 开发</option>
+            <option value="noise">噪音拦截</option>
+          </select>
+        </div>
         <div class="form-row">
           <label>内容分类</label>
           <select id="editCat">
-            <option value="schedule">日程与约定</option>
-            <option value="todo">待办事项</option>
-            <option value="finance">账单与财务</option>
-            <option value="order">快递与订单</option>
-            <option value="note">备忘与笔记</option>
-            <option value="contact">联系人与信息</option>
-            <option value="other">其他记录</option>
-            <option value="verification_or_ad">验证码/广告噪音</option>
+            <option value="pickup">取件 / 取餐码</option>
+            <option value="delivery">快递 / 订单</option>
+            <option value="finance">账单 / 财务</option>
+            <option value="schedule">日程 / 出行</option>
+            <option value="social">重要人际消息</option>
+            <option value="memo">个人备忘 / 资料</option>
+            <option value="dev_blocked">AI 等你决策</option>
+            <option value="dev_done">开发进度 / 已完成</option>
+            <option value="dev_doc">方案 / 审计 / 学习</option>
+            <option value="noise">验证码 / 广告噪音</option>
+          </select>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div class="form-row"><label>发件人</label><input id="editSender" /></div>
+        <div class="form-row">
+          <label>行动意图</label>
+          <select id="editIntent">
+            <option value="act_now">需立即处理</option>
+            <option value="fyi">知悉归档</option>
+            <option value="ignore">静默噪音</option>
           </select>
         </div>
       </div>
@@ -899,9 +972,14 @@
             <option value="low">低</option>
           </select>
         </div>
-        <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;margin-top:12px">
-          <input id="editNoise" type="checkbox" style="width:auto" /> 标记为噪音/验证码
-        </label>
+        <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12.5px">
+            <input id="editHandled" type="checkbox" style="width:auto" /> 已取件 / 已处理
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12.5px">
+            <input id="editNoise" type="checkbox" style="width:auto" /> 标记为噪音/验证码
+          </label>
+        </div>
       </div>
       <div class="form-row"><label>待办事项（每行一条）</label><textarea id="editActions" rows="3"></textarea></div>
       <div class="modal-actions">
@@ -1144,7 +1222,14 @@ function toggleAIDrawer(force) {
   const d = $('aiDrawer');
   const open = typeof force === 'boolean' ? force : d.classList.contains('hidden');
   d.classList.toggle('hidden', !open);
-  if (open) loadChatHistory();
+  const btn = $('aiToggleBtn');
+  if (btn) btn.style.opacity = open ? '1' : '0.82';
+  if (open) {
+    if (isMobileLayout()) {
+      try { history.pushState({ vaultAI: true }, ''); } catch {}
+    }
+    loadChatHistory();
+  }
 }
 
 function isMobileLayout() {
@@ -1153,6 +1238,14 @@ function isMobileLayout() {
 
 function openMobileMore() {
   $('mobileMoreUser').textContent = '账号：' + (loggedUser || '-');
+  const ns = $('mNotifState');
+  if (ns) {
+    if (typeof Notification !== 'undefined') {
+      ns.textContent = Notification.permission === 'granted' ? '已开启 ›' : (Notification.permission === 'denied' ? '已拒绝 ›' : '未开启 ›');
+    } else {
+      ns.textContent = '需 HTTPS ›';
+    }
+  }
   $('mobileMoreSheet').classList.remove('hidden');
 }
 
@@ -1175,6 +1268,7 @@ function dismissInstallBanner() {
 }
 
 function closeMobileDetail(fromPopState = false) {
+  $('aiDrawer').classList.add('hidden');
   $('appView').classList.remove('mobile-detail');
   $('appView').classList.remove('in-inbox-detail');
   if (!fromPopState && history.state && history.state.vaultDetail) {
@@ -1183,8 +1277,61 @@ function closeMobileDetail(fromPopState = false) {
 }
 
 window.addEventListener('popstate', () => {
+  if (!$('aiDrawer').classList.contains('hidden') && isMobileLayout()) {
+    $('aiDrawer').classList.add('hidden');
+    return;
+  }
   if ($('appView').classList.contains('in-inbox-detail')) {
     closeMobileDetail(true);
+  }
+});
+
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', () => {
+    if (!isMobileLayout()) return;
+    const d = $('aiDrawer');
+    if (d && !d.classList.contains('hidden')) {
+      d.style.height = window.visualViewport.height + 'px';
+    }
+  });
+}
+
+// Deep-link target from macOS notification clicks
+window.openVaultTarget = function(target) {
+  if (!target) return;
+  if (target.category === 'pickup') {
+    openPickupCodes();
+    return;
+  }
+  if (target.category === 'dev_blocked') {
+    currentHubTab = 'decisions';
+    document.querySelectorAll('.seg-tab').forEach(b => b.classList.toggle('active', b.dataset.hub === 'decisions'));
+    switchView('actions');
+    return;
+  }
+  if (target.group_key) {
+    switchView('inbox');
+    selectGroup(target.group_key);
+  }
+};
+
+// Desktop keyboard shortcuts (⌘K search, Esc close modals/drawer, ⌘\ toggle AI)
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    switchView('inbox');
+    $('qInput').focus();
+    $('qInput').select();
+  } else if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+    e.preventDefault();
+    toggleAIDrawer();
+  } else if (e.key === 'Escape') {
+    if (!$('imgModal').classList.contains('hidden')) $('imgModal').classList.add('hidden');
+    else if (!$('editModal').classList.contains('hidden')) closeEditModal();
+    else if (!$('aiRulesModal').classList.contains('hidden')) closeAIRulesModal();
+    else if (!$('pwdModal').classList.contains('hidden')) closePwdModal();
+    else if (!$('mobileMoreSheet').classList.contains('hidden')) closeMobileMore();
+    else if (!$('aiDrawer').classList.contains('hidden') && window.innerWidth <= 1180) toggleAIDrawer(false);
   }
 });
 
@@ -1609,9 +1756,11 @@ function renderItems() {
         </div>
         ${statusBanner}
         <div class="chips">
+          ${it.domain === 'life' ? '<span class="chip" style="background:#e6f8ee;color:#06ad56">🏠 生活</span>' : (it.domain === 'dev' ? '<span class="chip" style="background:#eef2ff;color:#4f46e5">🤖 开发</span>' : '')}
           <span class="chip">${esc(it.category_label)}</span>
           <span class="chip ${esc(it.importance)}">${it.importance === 'high' ? '高优先' : (it.importance === 'medium' ? '中' : '低')}</span>
           ${it.project_name ? `<span class="chip proj">项目: ${esc(it.project_name)}</span>` : ''}
+          ${(it.category === 'pickup' || it.category === 'dev_blocked') ? `<button class="chip" style="cursor:pointer;border:1px solid ${it.is_handled ? '#d1d5db' : '#86efac'};background:${it.is_handled ? '#f3f4f6' : '#ecfdf5'};color:${it.is_handled ? '#6b7280' : '#06ad56'};font-weight:600" onclick="event.stopPropagation();toggleInboxHandled('${esc(it.id)}', ${!it.is_handled})">${it.category === 'pickup' ? (it.is_handled ? '✓ 已取件' : '标为已取') : (it.is_handled ? '✓ 已处理' : '标已处理')}</button>` : ''}
           ${it.has_image ? '<span class="chip" style="background:#f0fdfa;color:#0f766e">含截图</span>' : ''}
           ${codeChips}
         </div>
@@ -1692,6 +1841,18 @@ async function delItem(id) {
   toast('已删除');
 }
 
+async function toggleInboxHandled(id, isHandled) {
+  const item = currentItems.find(x => x.id === id);
+  if (item) item.is_handled = isHandled;
+  renderItems();
+  await api('/api/items/mark-handled', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ item_ids: [id], is_handled: isHandled })
+  });
+  toast(isHandled ? '已标记为已处理' : '已恢复为待处理');
+}
+
 // Edit Modal
 function openEditModal(id) {
   const it = currentItems.find(x => x.id === id);
@@ -1702,8 +1863,11 @@ function openEditModal(id) {
   $('editApp').value = it.app_name || '';
   $('editProj').value = it.project_name || '';
   $('editSender').value = it.sender || '';
-  $('editCat').value = it.category || 'other';
+  $('editDomain').value = it.domain || 'life';
+  $('editCat').value = it.category || 'memo';
+  $('editIntent').value = it.intent || 'fyi';
   $('editImp').value = it.importance || 'medium';
+  $('editHandled').checked = Boolean(it.is_handled);
   $('editNoise').checked = Boolean(it.is_noise);
   $('editActions').value = (it.action_items || []).join('\n');
   $('editModal').classList.remove('hidden');
@@ -1722,8 +1886,11 @@ async function saveEditItem() {
       app_name: $('editApp').value.trim(),
       project_name: $('editProj').value.trim(),
       sender: $('editSender').value.trim(),
+      domain: $('editDomain').value,
       category: $('editCat').value,
+      intent: $('editIntent').value,
       importance: $('editImp').value,
+      is_handled: $('editHandled').checked,
       is_noise: $('editNoise').checked,
       action_items: actions
     })
@@ -1777,6 +1944,7 @@ function renderChatMessages() {
 }
 
 function onChatKey(e) {
+  if (isMobileLayout()) return;
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChatStream(); }
 }
 
@@ -2278,7 +2446,7 @@ async function boot() {
     if (!pollTimer) {
       pollTimer = setInterval(async () => {
         try {
-          if ($('appView').classList.contains('hidden')) return;
+          if (document.hidden || $('appView').classList.contains('hidden')) return;
           const r = await fetch('/api/stats', { credentials: 'same-origin' });
           if (!r.ok) return;
           const st = await r.json();

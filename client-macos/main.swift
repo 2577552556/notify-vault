@@ -145,9 +145,11 @@ final class MacNotificationMonitor {
         isRunning = false
         timer?.invalidate()
         timer = nil
-        fileSource?.cancel()
-        fileSource = nil
-        if watchedFD >= 0 {
+        if let src = fileSource {
+            fileSource = nil
+            watchedFD = -1
+            src.cancel() // cancelHandler closes fd safely once
+        } else if watchedFD >= 0 {
             close(watchedFD)
             watchedFD = -1
         }
@@ -333,11 +335,12 @@ final class QuickCaptureWindowController: NSWindowController {
     private let statusLabel = NSTextField(labelWithString: "")
     private let imageBadge = NSTextField(labelWithString: "")
     private var attachedImageData: Data?
+    private var attachedImageMime: String = "image/jpeg"
 
     convenience init() {
         let win = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 300),
-            styleMask: [.titled, .closable, .utilityWindow],
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+            styleMask: [.titled, .closable, .resizable, .utilityWindow],
             backing: .buffered,
             defer: false
         )
@@ -421,12 +424,14 @@ final class QuickCaptureWindowController: NSWindowController {
         let pb = NSPasteboard.general
         if let png = pb.data(forType: .png) {
             attachedImageData = png
-            imageBadge.stringValue = "已附加剪贴板截图 (\(png.count / 1024) KB)"
+            attachedImageMime = "image/png"
+            imageBadge.stringValue = "已附加剪贴板 PNG 截图 (\(png.count / 1024) KB)"
         } else if let tiff = pb.data(forType: .tiff),
                   let rep = NSBitmapImageRep(data: tiff),
                   let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.82]) {
             attachedImageData = jpeg
-            imageBadge.stringValue = "已附加剪贴板截图 (\(jpeg.count / 1024) KB)"
+            attachedImageMime = "image/jpeg"
+            imageBadge.stringValue = "已附加剪贴板 JPEG 截图 (\(jpeg.count / 1024) KB)"
         } else if let str = pb.string(forType: .string), !str.isEmpty {
             textView.string = str
             statusLabel.stringValue = "已粘贴剪贴板文本"
@@ -470,7 +475,7 @@ final class QuickCaptureWindowController: NSWindowController {
             "async": true,
         ]
         if let img = attachedImageData {
-            body["image_base64"] = "data:image/jpeg;base64," + img.base64EncodedString()
+            body["image_base64"] = "data:\(attachedImageMime);base64," + img.base64EncodedString()
         }
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
@@ -655,7 +660,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.userContentController.add(self, name: "vaultBridge")
 
-        let frame = NSRect(x: 0, y: 0, width: 1220, height: 800)
+        let frame = NSRect(x: 0, y: 0, width: 1360, height: 840)
         window = NSWindow(
             contentRect: frame,
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -666,11 +671,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         window.minSize = NSSize(width: 860, height: 560)
         window.delegate = self
         window.center()
+        window.setFrameAutosaveName("NotifyVaultMainWindow")
 
         webView = WKWebView(frame: frame, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.autoresizingMask = [.width, .height]
+        webView.underPageBackgroundColor = .windowBackgroundColor
 
         window.contentView = webView
         window.makeKeyAndOrderFront(nil)
@@ -685,7 +692,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
 
         let menu = NSMenu()
         menu.addItem(withTitle: "打开主窗口", action: #selector(showMainWindow), keyEquivalent: "")
-        menu.addItem(withTitle: "快速录入 / 粘贴截图...", action: #selector(openQuickCapture), keyEquivalent: "n")
+        menu.addItem(withTitle: "快速录入 / 粘贴截图...", action: #selector(openQuickCapture), keyEquivalent: "N")
         menu.addItem(NSMenuItem.separator())
 
         captureMenuItem = NSMenuItem(title: "自动捕获 Mac 通知", action: #selector(toggleCapture), keyEquivalent: "")
@@ -716,8 +723,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     private func updateStatusBarBadge(_ count: Int) {
         unreadCount = count
         if let button = statusItem?.button {
-            button.title = count > 0 ? "V \(count > 99 ? "99+" : "\(count)")" : "V"
-            button.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .bold)
+            if let sym = NSImage(systemSymbolName: count > 0 ? "tray.full.fill" : "tray.fill", accessibilityDescription: "Notify Vault") {
+                sym.isTemplate = true
+                button.image = sym
+                button.imagePosition = count > 0 ? .imageLeading : .imageOnly
+                button.title = count > 0 ? " \(count > 99 ? "99+" : "\(count)")" : ""
+            } else {
+                button.title = count > 0 ? "V \(count > 99 ? "99+" : "\(count)")" : "V"
+            }
+            button.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         }
         NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
     }
@@ -771,7 +785,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
                 let title = (high["title"] as? String) ?? "重要提醒"
                 let summary = (high["summary"] as? String) ?? ""
                 let group = (high["group_key"] as? String) ?? ""
-                postDesktopNotification(title: group.isEmpty ? title : "[\(group)] \(title)", body: summary)
+                let cat = (high["category"] as? String) ?? ""
+                postDesktopNotification(
+                    title: group.isEmpty ? title : "[\(group)] \(title)",
+                    body: summary,
+                    userInfo: ["id": highID, "group_key": group, "category": cat]
+                )
             }
         }
     }
@@ -794,11 +813,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         }
     }
 
-    private func postDesktopNotification(title: String, body: String) {
+    private func postDesktopNotification(title: String, body: String, userInfo: [AnyHashable: Any] = [:]) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
+        content.userInfo = userInfo
         let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
     }
@@ -817,6 +837,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         showMainWindow()
+        let info = response.notification.request.content.userInfo
+        let groupKey = (info["group_key"] as? String) ?? ""
+        let category = (info["category"] as? String) ?? ""
+        if !groupKey.isEmpty || !category.isEmpty,
+           let payloadData = try? JSONSerialization.data(withJSONObject: ["group_key": groupKey, "category": category]),
+           let json = String(data: payloadData, encoding: .utf8) {
+            webView.evaluateJavaScript("window.openVaultTarget && window.openVaultTarget(\(json))", completionHandler: nil)
+        }
         completionHandler()
     }
 
@@ -909,6 +937,63 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
             return
         }
         decisionHandler(.allow)
+    }
+
+    // Support target="_blank" external links in default system browser
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if let url = navigationAction.request.url {
+            NSWorkspace.shared.open(url)
+        }
+        return nil
+    }
+
+    // Native confirm() dialog so Web UI delete/reset actions work properly in WKWebView
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = "请确认"
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "确认")
+        alert.addButton(withTitle: "取消")
+        alert.beginSheetModal(for: window) { response in
+            completionHandler(response == .alertFirstButtonReturn)
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping () -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = "提示"
+        alert.informativeText = message
+        alert.addButton(withTitle: "好")
+        alert.beginSheetModal(for: window) { _ in
+            completionHandler()
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let html = """
+        <html><body style="font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f5f5f5;color:#222;text-align:center">
+        <div><h2 style="margin-bottom:8px">无法连接到 Notify Vault 服务器</h2>
+        <p style="color:#666;font-size:13px;max-width:420px">\(error.localizedDescription)</p>
+        <p style="margin-top:16px"><button onclick="location.reload()" style="padding:8px 18px;border-radius:8px;border:none;background:#07c160;color:#fff;font-size:14px;cursor:pointer">重新连接</button></p></div>
+        </body></html>
+        """
+        webView.loadHTMLString(html, baseURL: nil)
     }
 
     func webView(

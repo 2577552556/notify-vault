@@ -8,6 +8,8 @@
     <string>关键信息库</string>
     <key>CFBundleExecutable</key>
     <string>VaultClient</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.notifyvault.client</string>
     <key>CFBundleInfoDictionaryVersion</key>

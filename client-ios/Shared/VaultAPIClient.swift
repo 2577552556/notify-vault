@@ -252,6 +252,21 @@ public final class VaultAPIClient: @unchecked Sendable {
         return try decode(UpdateItemResponse.self, from: data).item
     }
 
+    public func markItemsHandled(
+        baseURL: String,
+        token: String,
+        itemIDs: [String],
+        isHandled: Bool = true
+    ) async throws {
+        let url = try buildURL(baseURL: baseURL, path: "/api/items/mark-handled")
+        var req = authorizedRequest(url: url, method: "POST", token: token, contentType: "application/json")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "item_ids": itemIDs,
+            "is_handled": isHandled,
+        ])
+        _ = try await perform(req)
+    }
+
     public func retryItem(baseURL: String, token: String, id: String) async throws {
         let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         let url = try buildURL(baseURL: baseURL, path: "/api/items/\(encoded)/retry")

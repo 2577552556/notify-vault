@@ -4,7 +4,7 @@ import UIKit
 /// Dedicated Actionable Hub: Checkable Todos (+ Apple Reminders), Pickup Codes (1-tap Copy), Schedules (+ Apple Calendar).
 struct ActionHubView: View {
     @EnvironmentObject private var store: VaultStore
-    @State private var segment = 0 // 0 = 待办, 1 = 取件码/单号, 2 = 日程
+    @State private var segment = 0 // 0 = 取件码, 1 = 等决策, 2 = 待办, 3 = 日程
     @State private var showCompleted = false
     @State private var toastMessage: String?
 
@@ -16,9 +16,10 @@ struct ActionHubView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("视图", selection: $segment) {
-                    Text("待办 (\(store.todos.filter { !$0.completed }.count))").tag(0)
-                    Text("单号/取件码 (\(store.codes.count))").tag(1)
-                    Text("日程 (\(store.schedules.count))").tag(2)
+                    Text("取件码 (\(store.pickupCodes.filter { !$0.isHandled }.count))").tag(0)
+                    Text("等决策 (\(store.decisions.filter { !$0.isHandled }.count))").tag(1)
+                    Text("待办 (\(store.todos.filter { !$0.completed }.count))").tag(2)
+                    Text("日程 (\(store.schedules.count))").tag(3)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 14)
@@ -29,9 +30,11 @@ struct ActionHubView: View {
 
                 Group {
                     if segment == 0 {
-                        todosList
-                    } else if segment == 1 {
                         codesList
+                    } else if segment == 1 {
+                        decisionsList
+                    } else if segment == 2 {
+                        todosList
                     } else {
                         schedulesList
                     }
@@ -52,7 +55,7 @@ struct ActionHubView: View {
             .navigationTitle("行动中心")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if segment == 0 {
+                if segment == 2 {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(showCompleted ? "隐藏已完成" : "显示已完成") {
                             showCompleted.toggle()
@@ -65,6 +68,46 @@ struct ActionHubView: View {
                 await store.loadActionHub()
             }
         }
+    }
+
+    // MARK: - Decisions Tab (AI Blocked / Needs Input)
+
+    private var decisionsList: some View {
+        List {
+            if store.decisions.isEmpty {
+                ContentUnavailableView(
+                    "暂无待决策任务",
+                    systemImage: "sparkles",
+                    description: Text("AI Agent 卡住等你输入或拍板确认的任务会汇总在这里。")
+                )
+                .listRowBackground(Color.clear)
+            } else {
+                ForEach(store.decisions.sorted { (!$0.isHandled && $1.isHandled) }) { dec in
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(dec.title)
+                                .font(.subheadline.weight(.semibold))
+                            Text(dec.summary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text("\(dec.groupKey) · \(VaultDateFormat.shortDisplayTime(dec.createdAt))")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        Spacer(minLength: 6)
+                        Button(dec.isHandled ? "恢复" : "已处理") {
+                            Task { await store.setItemsHandledState(ids: [dec.itemID], isHandled: !dec.isHandled) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .opacity(dec.isHandled ? 0.55 : 1.0)
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .refreshable { await store.loadActionHub() }
     }
 
     // MARK: - Todos Tab
