@@ -151,6 +151,7 @@ def init_db() -> None:
                     importance TEXT NOT NULL,
                     is_noise INTEGER NOT NULL DEFAULT 0,
                     is_read INTEGER NOT NULL DEFAULT 0,
+                    is_handled INTEGER NOT NULL DEFAULT 0,
                     status TEXT NOT NULL DEFAULT 'ready',
                     error_message TEXT DEFAULT "",
                     key_points_json TEXT NOT NULL,
@@ -202,6 +203,8 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE items ADD COLUMN group_key TEXT DEFAULT ''")
             if "is_read" not in cols:
                 conn.execute("ALTER TABLE items ADD COLUMN is_read INTEGER NOT NULL DEFAULT 0")
+            if "is_handled" not in cols:
+                conn.execute("ALTER TABLE items ADD COLUMN is_handled INTEGER NOT NULL DEFAULT 0")
             if "status" not in cols:
                 conn.execute("ALTER TABLE items ADD COLUMN status TEXT NOT NULL DEFAULT 'ready'")
             if "error_message" not in cols:
@@ -320,6 +323,7 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         "importance": row["importance"],
         "is_noise": bool(row["is_noise"]),
         "is_read": bool(row["is_read"]) if "is_read" in keys else False,
+        "is_handled": bool(row["is_handled"]) if "is_handled" in keys else False,
         "status": (row["status"] if "status" in keys and row["status"] else "ready"),
         "error_message": (row["error_message"] if "error_message" in keys else "") or "",
         "key_points": json.loads(row["key_points_json"] or "[]"),
@@ -911,6 +915,7 @@ def update_item(item_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
 
             is_noise = bool(updates["is_noise"]) if "is_noise" in updates else cur["is_noise"]
             is_read = bool(updates["is_read"]) if "is_read" in updates else cur["is_read"]
+            is_handled = bool(updates["is_handled"]) if "is_handled" in updates else cur["is_handled"]
 
             action_items = cur["action_items"]
             if "action_items" in updates and isinstance(updates["action_items"], list):
@@ -950,6 +955,7 @@ def update_item(item_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
                     importance = ?,
                     is_noise = ?,
                     is_read = ?,
+                    is_handled = ?,
                     action_items_json = ?,
                     completed_actions_json = ?,
                     tags_json = ?
@@ -968,6 +974,7 @@ def update_item(item_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
                     importance,
                     1 if is_noise else 0,
                     1 if is_read else 0,
+                    1 if is_handled else 0,
                     json.dumps(action_items, ensure_ascii=False),
                     json.dumps(completed_actions, ensure_ascii=False),
                     json.dumps(tags, ensure_ascii=False),
@@ -1483,6 +1490,7 @@ def query_codes_and_schedules(*, limit: int = 80) -> dict[str, list[dict[str, An
                             "group_key": item["group_key"],
                             "locations": ent.get("locations") or [],
                             "is_read": bool(item["is_read"]),
+                            "is_handled": bool(item["is_handled"]),
                             "created_at": item["created_at"],
                         }
                     )
@@ -1502,6 +1510,7 @@ def query_codes_and_schedules(*, limit: int = 80) -> dict[str, list[dict[str, An
                             "group_key": item["group_key"],
                             "locations": ent.get("locations") or [],
                             "is_read": bool(item["is_read"]),
+                            "is_handled": bool(item["is_handled"]),
                             "created_at": item["created_at"],
                         }
                     )
@@ -1523,6 +1532,7 @@ def query_codes_and_schedules(*, limit: int = 80) -> dict[str, list[dict[str, An
                         "group_key": item["group_key"],
                         "locations": ent.get("locations") or [],
                         "is_read": bool(item["is_read"]),
+                        "is_handled": bool(item["is_handled"]),
                         "created_at": item["created_at"],
                     }
                     if code_type == "pickup":
@@ -1548,6 +1558,7 @@ def query_codes_and_schedules(*, limit: int = 80) -> dict[str, list[dict[str, An
                         "group_key": item["group_key"],
                         "importance": item["importance"],
                         "is_read": bool(item["is_read"]),
+                        "is_handled": bool(item["is_handled"]),
                         "action_items": item["action_items"],
                         "created_at": item["created_at"],
                     }
@@ -1806,6 +1817,25 @@ def mark_items_read(item_ids: list[str], is_read: bool = True) -> int:
         try:
             cur = conn.execute(
                 f"UPDATE items SET is_read = ? WHERE id IN ({placeholders})",
+                [val, *clean],
+            )
+            conn.commit()
+            return int(cur.rowcount)
+        finally:
+            conn.close()
+
+
+def mark_items_handled(item_ids: list[str], is_handled: bool = True) -> int:
+    clean = [str(x).strip() for x in item_ids if str(x).strip()][:500]
+    if not clean:
+        return 0
+    placeholders = ",".join("?" for _ in clean)
+    val = 1 if is_handled else 0
+    with _WRITE_LOCK:
+        conn = _get_conn()
+        try:
+            cur = conn.execute(
+                f"UPDATE items SET is_handled = ? WHERE id IN ({placeholders})",
                 [val, *clean],
             )
             conn.commit()

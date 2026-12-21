@@ -46,6 +46,7 @@ from .storage import (
     list_items_for_reclassify,
     mark_all_read,
     mark_group_read,
+    mark_items_handled,
     mark_items_read,
     query_codes_and_schedules,
     query_groups,
@@ -969,6 +970,20 @@ async def api_mark_read(request: Request, _: str = Depends(require_user)) -> dic
         raise HTTPException(status_code=400, detail="请提供 item_ids、group_key 或 all=true")
     updated = mark_items_read([str(x) for x in item_ids], is_read=is_read)
     return {"ok": True, "updated": updated, "is_read": is_read}
+
+
+@app.post("/api/items/mark-handled")
+async def api_mark_handled(request: Request, _: str = Depends(require_user)) -> dict[str, Any]:
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="无效请求") from exc
+    is_handled = bool(body.get("is_handled", True))
+    item_ids = body.get("item_ids")
+    if not isinstance(item_ids, list) or not item_ids:
+        raise HTTPException(status_code=400, detail="请提供 item_ids")
+    updated = mark_items_handled([str(x) for x in item_ids], is_handled=is_handled)
+    return {"ok": True, "updated": updated, "is_handled": is_handled}
 
 
 @app.get("/api/items/{item_id}")

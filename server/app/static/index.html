@@ -1869,14 +1869,14 @@ async function runAIReclassify() {
   }
 }
 
-async function toggleCodePicked(itemId, isRead) {
-  await api('/api/items/mark-read', {
+async function toggleItemHandled(itemId, isHandled, labelDone = '已标记为已处理', labelUndo = '已恢复为待处理') {
+  await api('/api/items/mark-handled', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ item_ids: [itemId], is_read: isRead })
+    body: JSON.stringify({ item_ids: [itemId], is_handled: isHandled })
   });
-  toast(isRead ? '已标记为已处理' : '已恢复为待处理');
-  await Promise.all([loadActionHub(), loadStats(), loadGroups()]);
+  toast(isHandled ? labelDone : labelUndo);
+  await loadActionHub();
 }
 
 // Action Hub
@@ -1920,15 +1920,16 @@ async function loadActionHub() {
       if (!pickups.length) {
         blocks.push('<div class="panel-card" style="text-align:center;color:var(--muted)">暂无待取快递取件码</div>');
       } else {
-        const sortedPickups = [...pickups].sort((a, b) => Number(Boolean(a.is_read)) - Number(Boolean(b.is_read)));
+        const sortedPickups = [...pickups].sort((a, b) => Number(Boolean(a.is_handled)) - Number(Boolean(b.is_handled)));
+        const pendingCnt = pickups.filter(x => !x.is_handled).length;
         blocks.push(`<div class="panel-card">
-          <div style="font-size:12.5px;font-weight:600;color:var(--green-dark);margin-bottom:8px">📦 取件码（共 ${pickups.length} 条，已自动过滤开发/工作等无关编号）</div>
+          <div style="font-size:12.5px;font-weight:600;color:var(--green-dark);margin-bottom:8px">📦 取件码（待取 ${pendingCnt} / 共 ${pickups.length} 条 · 已读状态与取件状态独立）</div>
           ${sortedPickups.map(c => `
-          <div class="hub-row" style="${c.is_read ? 'opacity:.52' : ''}">
+          <div class="hub-row" style="${c.is_handled ? 'opacity:.52' : ''}">
             <div style="min-width:0;flex:1">
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <div class="code-big" style="font-size:21px;letter-spacing:.5px">${esc(c.code)}</div>
-                ${c.is_read ? '<span class="chip">已取</span>' : '<span class="chip" style="background:#e6f8ee;color:#06ad56;font-weight:600">待取</span>'}
+                ${c.is_handled ? '<span class="chip">已取件</span>' : '<span class="chip" style="background:#e6f8ee;color:#06ad56;font-weight:600">待取件</span>'}
               </div>
               <div style="font-weight:500;margin-top:3px">${esc(c.title)}</div>
               <div style="font-size:12px;color:var(--muted);margin-top:2px">
@@ -1937,7 +1938,7 @@ async function loadActionHub() {
             </div>
             <div style="display:flex;flex-direction:column;gap:6px;flex-shrink:0">
               <button style="padding:6px 12px" onclick="copyText('${esc(c.code)}')">复制</button>
-              <button class="ghost" style="padding:4px 10px;font-size:11.5px" onclick="toggleCodePicked('${esc(c.item_id)}', ${!c.is_read})">${c.is_read ? '恢复待取' : '标为已取'}</button>
+              <button class="ghost" style="padding:4px 10px;font-size:11.5px" onclick="toggleItemHandled('${esc(c.item_id)}', ${!c.is_handled}, '已标记为已取件', '已恢复为待取件')">${c.is_handled ? '恢复待取' : '标为已取'}</button>
             </div>
           </div>`).join('')}
         </div>`);
@@ -1965,17 +1966,17 @@ async function loadActionHub() {
         pane.innerHTML = '<div class="panel-card" style="text-align:center;color:var(--muted)">暂无等待你决策或输入的 AI 任务 🎉</div>';
         return;
       }
-      const sorted = [...decs].sort((a, b) => Number(Boolean(a.is_read)) - Number(Boolean(b.is_read)));
+      const sorted = [...decs].sort((a, b) => Number(Boolean(a.is_handled)) - Number(Boolean(b.is_handled)));
       pane.innerHTML = `<div class="panel-card">
         <div style="font-size:12.5px;font-weight:600;color:var(--danger);margin-bottom:8px">🚨 AI 识别到以下任务等你确认 / 输入（${decs.length}）</div>
         ${sorted.map(d => `
-        <div class="hub-row" style="${d.is_read ? 'opacity:.55' : ''}">
+        <div class="hub-row" style="${d.is_handled ? 'opacity:.55' : ''}">
           <div style="min-width:0;flex:1">
             <div style="font-weight:600">${esc(d.title)}</div>
             <div style="font-size:12.5px;color:#374151;margin-top:3px">${esc(d.summary)}</div>
             <div style="font-size:11.5px;color:var(--muted);margin-top:3px">${esc(d.group_key)} · ${esc(shortTime(d.created_at))}</div>
           </div>
-          <button class="ghost" style="padding:5px 10px;font-size:12px;flex-shrink:0" onclick="toggleCodePicked('${esc(d.item_id)}', ${!d.is_read})">${d.is_read ? '恢复' : '已处理'}</button>
+          <button class="ghost" style="padding:5px 10px;font-size:12px;flex-shrink:0" onclick="toggleItemHandled('${esc(d.item_id)}', ${!d.is_handled})">${d.is_handled ? '恢复' : '已处理'}</button>
         </div>`).join('')}
       </div>`;
     } else {
