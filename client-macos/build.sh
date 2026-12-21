@@ -10,6 +10,8 @@ mkdir -p "$INSTALL_DIR/Contents/MacOS" "$INSTALL_DIR/Contents/Resources"
 swiftc -O \
   -framework Cocoa \
   -framework WebKit \
+  -framework UserNotifications \
+  -lsqlite3 \
   "$SCRIPT_DIR/main.swift" \
   -o "$INSTALL_DIR/Contents/MacOS/VaultClient"
 

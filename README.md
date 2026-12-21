@@ -1,6 +1,6 @@
-# Notify Vault（关键信息提取库）
+# Notify Vault（关键信息提取库 v2）
 
-一个严格只读的个人通知与关键信息归档系统：通过 **iPhone / macOS 原生「快捷指令」自动化** 实时采集短信、App 通知、邮件、备忘录与截图，由大模型自动去噪、提取关键实体与待办、按 Markdown 与 SQLite 双轨归档，并提供 **微信桌面端风格 Web / 原生 macOS 客户端**，支持按项目/软件分会话浏览、已读未读管理，以及随时向 AI 提问。
+一个严格只读的个人通知与关键信息 AI 归档系统：通过 **iOS 原生 App（AppIntent / Share Extension / Widget）**、**macOS 菜单栏客户端（本地监听系统通知中心）** 与 **Webhook** 实时采集短信、通知、邮件、备忘录与截图，由大模型在后台异步去噪、提炼待办/取件码/日程与结构化实体，并按 Markdown 与 SQLite（FTS5）双轨归档。
 
 > **安全边界**：本服务仅做单向采集与只读提取，不具备向手机或第三方发送消息的能力。
 
@@ -8,21 +8,19 @@
 
 ## 核心特性
 
-- **多端原生无侵入采集**：通过 iOS / macOS 系统自带「快捷指令」自动化触发，无需越狱、无需授予终端完全磁盘访问权限。
-- **AI 自动提炼与去噪**：
-  - 自动识别 **来源软件**、**发件人/机构**、**时间、金额、地点、单号/取件码、链接** 及 **待办事项**；
-  - 自动过滤一次性验证码与纯营销广告推送（可按需勾选查看）；
-  - 并发去重锁，避免同一条通知多次触发重复调用模型。
-- **微信风格「一项目一会话」界面**：
-  - 普通日常软件（如高德地图、微信、银行等）自动归入同一会话；
-  - **AI Agent / 开发工具**（如 Antigravity、Orca、Cursor、Claude、VS Code、GitHub 等）自动识别 `project_name`，按 `软件 · 项目名` 拆分为独立会话；
-  - 支持在每个会话内直接向 AI 提要求（总结重点、提取待办、统计账单等），且保留完整未整理原始记录视图。
-- **已读 / 未读机制**：红点未读角标、点进会话自动已读、单条切换已读/未读、15 秒静默拉新。
-- **安全认证**：
-  - Web 与客户端使用账号密码登录，密码采用 **`scrypt` + 16 字节随机盐** 单向不可逆哈希存储（永不存明文、不可解密），内置防爆破限流；
-  - 快捷指令写入使用独立 `VAULT_TOKEN`，严格限制为**仅可写入、不可读取**历史记录。
-- **双轨持久化**：SQLite（检索与状态管理）+ Markdown（每日汇总 `daily/YYYY-MM-DD.md`、分类归档 `categories/*.md`、单条笔记 `items/*.md`）。
-- **轻量原生 macOS 客户端**：基于 Swift + WebKit 编译，仅 ~80 KB，支持记住登录状态、快捷键与截图上传。
+- **毫秒级异步入库 + 后台 AI 提炼**：`/api/ingest` 默认立即落库返回（状态 `processing`），后台并发调用大模型提取要点、待办与实体，Share Extension / 快捷指令不再超时卡顿；失败保留原文和图片并支持一键重试。
+- **结构化信息可操作、可纠偏**：
+  - 独立 **行动中心（待办 / 取件码与单号 / 日程）**：待办可勾选完成、取件码一键复制，iOS 端一键写入苹果「提醒事项」与「日历」；
+  - 支持 **手动编辑与重新归类**（`PATCH /api/items/{id}`），修正 AI 误判的标题、分类、重要度或项目分组；
+  - 支持 **原始截图回看与大图预览**（`GET /api/items/{id}/image`）。
+- **解耦的收件箱与流式 AI 助手**：
+  - 后端聚合分组（`/api/groups`）+ 分页加载 + SQLite FTS5 全文检索，无 150 条截断；
+  - 紧凑可展开卡片 + 精准未读管理（点击展开再标已读，不再误清未读）；
+  - AI 对话独立侧栏/标签页，支持 **SSE 实时流式输出**、**Markdown 渲染** 与 **服务端多端对话历史同步**。
+- **全端原生生态**：
+  - **Web + 移动端 PWA**：默认收起高级筛选、快捷分诊标签、直接 `Ctrl/Cmd+V` 粘贴截图或拖拽上传、内置接入向导与测试推送、移除前端明文密码存储（改用 `HttpOnly` 会话 Cookie）；
+  - **macOS 菜单栏客户端**（`client-macos/`）：菜单栏常驻未读角标、关闭窗口隐藏不退出、支持在偏好设置中修改服务器/Token、内置**本地监听 macOS 通知中心数据库**（类似 NotiForward，支持本地过滤）、快速浮窗录入与高优系统桌面提醒；
+  - **iOS 原生客户端**（`client-ios/`）：SwiftUI 5 Tab 界面 + 原生 `AppIntent` 快捷指令动作（免写 URL/JSON，可绑 Action Button）+ Share Extension 秒存与离线队列 + WidgetKit 桌面/锁屏小组件 + Face ID 应用锁。
 
 ---
 
@@ -32,19 +30,26 @@
 notify-vault/
 ├── server/
 │   ├── app/
-│   │   ├── main.py          # FastAPI 接口与鉴权
-│   │   ├── auth.py          # scrypt 不可逆密码与会话签发
-│   │   ├── extractor.py     # LLM 结构化提取与只读对话
-│   │   ├── storage.py       # SQLite + Markdown 双轨归档
+│   │   ├── main.py          # FastAPI 接口（异步入库、分组、待办/单号、原图、SSE 流式对话、PWA）
+│   │   ├── auth.py          # scrypt 不可逆密码与 HttpOnly 会话签发
+│   │   ├── extractor.py     # LLM 结构化提取与 SSE 流式对话
+│   │   ├── storage.py       # SQLite (FTS5 + 对话持久化 + 状态管理) + Markdown 双轨归档
 │   │   ├── config.py        # 环境变量配置
 │   │   └── static/
-│   │       └── index.html   # 微信风格前端单页应用
+│   │       └── index.html   # 响应式收件箱 + AI 侧栏 + 行动中心 + PWA 前端
 │   ├── requirements.txt
 │   └── .env.example
 ├── client-macos/
-│   ├── main.swift           # 原生 macOS WebKit 客户端
+│   ├── main.swift           # macOS 菜单栏客户端（本地通知中心捕获 + 快速录入 + 桌面提醒）
 │   ├── Info.plist
 │   └── build.sh             # 一键编译安装脚本
+├── client-ios/
+│   ├── NotifyVault.xcodeproj # 原生 iOS SwiftUI 工程（主 App + Share Extension + Widget）
+│   ├── Shared/              # 数据模型、Keychain、API 客户端、离线缓存、Markdown 渲染
+│   ├── NotifyVault/         # 主 App（收件箱、行动中心、AppIntents、EventKit、Face ID）
+│   ├── NotifyVaultShareExtension/ # 系统分享面板秒存扩展
+│   ├── NotifyVaultWidget/   # 桌面与锁屏小组件
+│   └── README.md            # 真机部署指南
 ├── deploy/
 │   └── notify-vault.service.example
 ├── .gitignore
@@ -65,48 +70,23 @@ pip install -r requirements.txt
 
 cp .env.example .env
 # 编辑 .env，填入你的 DEEPSEEK_API_KEY、随机 VAULT_TOKEN 和初始账号密码
-```
-
-启动服务：
-
-```bash
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-如需以 systemd 常驻运行，可参考 [deploy/notify-vault.service.example](deploy/notify-vault.service.example)。
+登录 Web 后可直接在左侧 **「接入向导」** 页面一键发送测试通知并复制各类采集配置。
 
-### 2. 配置 iPhone / Mac 快捷指令自动化
-
-在 iPhone 或 Mac 的 **「快捷指令」App → 自动化 → `+` → 收到通知时**（选择需要同步的 App，设为「立即运行」），添加操作 **「获取 URL 内容」**：
-
-- **URL**：
-  - iPhone 通知：`https://YOUR_SERVER_DOMAIN/api/ingest?source=notification&token=YOUR_VAULT_TOKEN`
-  - Mac 通知：`https://YOUR_SERVER_DOMAIN/api/ingest?source=mac_notification&token=YOUR_VAULT_TOKEN`
-  - 短信/备忘录：将 `source` 改为 `message` 或 `note`
-- **方法**：`POST`
-- **请求体**：`JSON`
-  - `content`：选择触发器传入的 **通知正文** 变量
-  - `app`（可选）：通知的 **App 名称**
-  - `sender`（可选）：通知的 **标题 / 发件人**
-
-> 生产环境强烈建议配合 Nginx / Caddy 反向代理启用 HTTPS。
-
-### 3. 编译安装 macOS 原生客户端（可选）
+### 2. 编译安装 macOS 原生客户端
 
 ```bash
 cd client-macos
 SERVER_URL="https://YOUR_SERVER_DOMAIN/" ./build.sh
 ```
 
-编译完成后会安装到 `/Applications/VaultClient.app`，可直接在 Spotlight 中打开。
+安装到 `/Applications/VaultClient.app` 后，按 `⌘,` 打开偏好设置填入 `VAULT_TOKEN` 即可开启「自动捕获 Mac 通知」与快速录入浮窗。
 
----
+### 3. 安装 iOS 原生客户端
 
-## 开源与安全说明
-
-- 仓库内不包含任何真实服务器地址、API Key、访问令牌或个人数据；
-- 首次启动后请立即登录修改默认密码；
-- 切勿将 `.env` 与 `data/` 目录提交到版本控制中（已在 `.gitignore` 中排除）。
+详见 [client-ios/README.md](client-ios/README.md)。支持原生 `AppIntent`（短信/邮件自动化及 Action Button 截屏归档）、系统分享面板秒存与桌面/锁屏小组件。
 
 ## License
 

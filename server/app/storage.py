@@ -12,6 +12,7 @@ from typing import Any
 from .config import CATEGORY_DIR, DAILY_DIR, DB_PATH, ITEMS_DIR, LOCAL_TZ, RAW_DIR
 
 _WRITE_LOCK = threading.Lock()
+_FTS_MODE = "none"  # "trigram" | "unicode61" | "none"
 
 CATEGORY_LABELS = {
     "schedule": "日程与约定",
@@ -36,6 +37,19 @@ SOURCE_LABELS = {
 }
 
 
+def compute_group_key(app_name: str, project_name: str, sender: str, source: str) -> str:
+    app = (app_name or "").strip()
+    proj = (project_name or "").strip()
+    if proj:
+        return f"{app} · {proj}" if app else proj
+    if app:
+        return app
+    snd = (sender or "").strip()
+    if snd:
+        return snd
+    return SOURCE_LABELS.get(source, source) or "其他项目"
+
+
 def _get_conn() -> sqlite3.Connection:
     conn = sqlite3.connect(str(DB_PATH), timeout=30.0)
     conn.row_factory = sqlite3.Row
@@ -43,7 +57,50 @@ def _get_conn() -> sqlite3.Connection:
     return conn
 
 
+def _fts_text_for_row(row_dict: dict[str, Any]) -> str:
+    parts = [
+        row_dict.get("title", ""),
+        row_dict.get("summary", ""),
+        row_dict.get("raw_content", ""),
+        row_dict.get("app_name", ""),
+        row_dict.get("project_name", ""),
+        row_dict.get("sender", ""),
+        row_dict.get("group_key", ""),
+        " ".join(row_dict.get("key_points") or []),
+        " ".join(row_dict.get("action_items") or []),
+        " ".join(row_dict.get("tags") or []),
+    ]
+    ent = row_dict.get("entities") or {}
+    for vals in ent.values():
+        if isinstance(vals, list):
+            parts.append(" ".join(str(v) for v in vals))
+    return "\n".join(p for p in parts if p)
+
+
+def _sync_fts_row(conn: sqlite3.Connection, item_dict: dict[str, Any]) -> None:
+    if _FTS_MODE == "none":
+        return
+    try:
+        conn.execute("DELETE FROM items_fts WHERE item_id = ?", (item_dict["id"],))
+        conn.execute(
+            "INSERT INTO items_fts (item_id, search_text) VALUES (?, ?)",
+            (item_dict["id"], _fts_text_for_row(item_dict)),
+        )
+    except Exception:
+        pass
+
+
+def _delete_fts_row(conn: sqlite3.Connection, item_id: str) -> None:
+    if _FTS_MODE == "none":
+        return
+    try:
+        conn.execute("DELETE FROM items_fts WHERE item_id = ?", (item_id,))
+    except Exception:
+        pass
+
+
 def init_db() -> None:
+    global _FTS_MODE
     with _WRITE_LOCK:
         conn = _get_conn()
         try:
@@ -55,6 +112,7 @@ def init_db() -> None:
                     source TEXT NOT NULL,
                     app_name TEXT DEFAULT "",
                     project_name TEXT DEFAULT "",
+                    group_key TEXT DEFAULT "",
                     sender TEXT DEFAULT "",
                     input_title TEXT DEFAULT "",
                     raw_content TEXT DEFAULT "",
@@ -67,8 +125,11 @@ def init_db() -> None:
                     importance TEXT NOT NULL,
                     is_noise INTEGER NOT NULL DEFAULT 0,
                     is_read INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'ready',
+                    error_message TEXT DEFAULT "",
                     key_points_json TEXT NOT NULL,
                     action_items_json TEXT NOT NULL,
+                    completed_actions_json TEXT NOT NULL DEFAULT '[]',
                     entities_json TEXT NOT NULL,
                     tags_json TEXT NOT NULL,
                     raw_path TEXT DEFAULT "",
@@ -79,17 +140,78 @@ def init_db() -> None:
                 );
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS chat_messages (
+                    id TEXT PRIMARY KEY,
+                    group_key TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    tokens_used INTEGER DEFAULT 0
+                );
+                """
+            )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_created ON items(created_at DESC);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_day ON items(day_key);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_category ON items(category);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_noise ON items(is_noise);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_group_created ON chat_messages(group_key, created_at ASC);")
+
             cols = {r[1] for r in conn.execute("PRAGMA table_info(items)").fetchall()}
             if "app_name" not in cols:
                 conn.execute("ALTER TABLE items ADD COLUMN app_name TEXT DEFAULT ''")
             if "project_name" not in cols:
                 conn.execute("ALTER TABLE items ADD COLUMN project_name TEXT DEFAULT ''")
+            if "group_key" not in cols:
+                conn.execute("ALTER TABLE items ADD COLUMN group_key TEXT DEFAULT ''")
             if "is_read" not in cols:
                 conn.execute("ALTER TABLE items ADD COLUMN is_read INTEGER NOT NULL DEFAULT 0")
+            if "status" not in cols:
+                conn.execute("ALTER TABLE items ADD COLUMN status TEXT NOT NULL DEFAULT 'ready'")
+            if "error_message" not in cols:
+                conn.execute("ALTER TABLE items ADD COLUMN error_message TEXT DEFAULT ''")
+            if "completed_actions_json" not in cols:
+                conn.execute("ALTER TABLE items ADD COLUMN completed_actions_json TEXT NOT NULL DEFAULT '[]'")
+
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_items_group_key ON items(group_key);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_items_status ON items(status);")
+
+            # Backfill group_key for any legacy rows
+            legacy_rows = conn.execute(
+                "SELECT id, app_name, project_name, sender, source FROM items WHERE group_key IS NULL OR group_key = ''"
+            ).fetchall()
+            for r in legacy_rows:
+                gk = compute_group_key(r["app_name"], r["project_name"], r["sender"], r["source"])
+                conn.execute("UPDATE items SET group_key = ? WHERE id = ?", (gk, r["id"]))
+
+            # Initialize FTS5 search index (prefer trigram for CJK substring support)
+            _FTS_MODE = "none"
+            fts_exists = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='items_fts'"
+            ).fetchone()
+            if fts_exists:
+                sql_def = (fts_exists["sql"] or "").lower()
+                _FTS_MODE = "trigram" if "trigram" in sql_def else "unicode61"
+            else:
+                for mode, tok in [("trigram", "trigram"), ("unicode61", "unicode61")]:
+                    try:
+                        conn.execute(
+                            f"CREATE VIRTUAL TABLE items_fts USING fts5(item_id UNINDEXED, search_text, tokenize='{tok}')"
+                        )
+                        _FTS_MODE = mode
+                        break
+                    except Exception:
+                        continue
+
+            if _FTS_MODE != "none":
+                fts_cnt = conn.execute("SELECT COUNT(*) FROM items_fts").fetchone()[0]
+                item_cnt = conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+                if fts_cnt != item_cnt:
+                    conn.execute("DELETE FROM items_fts")
+                    for r in conn.execute("SELECT * FROM items").fetchall():
+                        _sync_fts_row(conn, _row_to_dict(r))
+
             conn.commit()
         finally:
             conn.close()
@@ -121,13 +243,24 @@ def compute_content_hash(
 
 
 def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    keys = set(row.keys())
+    app_name = row["app_name"] if "app_name" in keys else ""
+    project_name = row["project_name"] if "project_name" in keys else ""
+    sender = row["sender"]
+    source = row["source"]
+    group_key = (row["group_key"] if "group_key" in keys else "") or compute_group_key(
+        app_name, project_name, sender, source
+    )
+    image_path = row["image_path"] or ""
+    has_image = bool(image_path and Path(image_path).exists())
     return {
         "id": row["id"],
-        "source": row["source"],
-        "source_label": SOURCE_LABELS.get(row["source"], row["source"]),
-        "app_name": row["app_name"] if "app_name" in row.keys() else "",
-        "project_name": row["project_name"] if "project_name" in row.keys() else "",
-        "sender": row["sender"],
+        "source": source,
+        "source_label": SOURCE_LABELS.get(source, source),
+        "app_name": app_name,
+        "project_name": project_name,
+        "group_key": group_key,
+        "sender": sender,
         "input_title": row["input_title"],
         "raw_content": row["raw_content"],
         "received_at": row["received_at"],
@@ -139,13 +272,20 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         "category_label": CATEGORY_LABELS.get(row["category"], row["category"]),
         "importance": row["importance"],
         "is_noise": bool(row["is_noise"]),
-        "is_read": bool(row["is_read"]) if "is_read" in row.keys() else False,
+        "is_read": bool(row["is_read"]) if "is_read" in keys else False,
+        "status": (row["status"] if "status" in keys and row["status"] else "ready"),
+        "error_message": (row["error_message"] if "error_message" in keys else "") or "",
         "key_points": json.loads(row["key_points_json"] or "[]"),
         "action_items": json.loads(row["action_items_json"] or "[]"),
+        "completed_actions": json.loads(row["completed_actions_json"] or "[]")
+        if "completed_actions_json" in keys
+        else [],
         "entities": json.loads(row["entities_json"] or "{}"),
         "tags": json.loads(row["tags_json"] or "[]"),
         "raw_path": row["raw_path"],
-        "image_path": row["image_path"],
+        "image_path": image_path,
+        "has_image": has_image,
+        "image_url": f"/api/items/{row['id']}/image" if has_image else "",
         "md_path": row["md_path"],
         "model": row["model"],
         "tokens_used": row["tokens_used"],
@@ -163,6 +303,7 @@ def find_by_hash(content_hash: str) -> dict[str, Any] | None:
 
 def _format_item_markdown(item: dict[str, Any]) -> str:
     tags_yaml = ", ".join(json.dumps(t, ensure_ascii=False) for t in item["tags"])
+    completed_set = set(item.get("completed_actions") or [])
     lines = [
         "---",
         f"id: {item['id']}",
@@ -180,9 +321,12 @@ def _format_item_markdown(item: dict[str, Any]) -> str:
         "",
         f"> **摘要**：{item['summary']}",
         "",
-        f"- **来源渠道**：{item['source_label']}" + (f" ｜ **来源软件**：{item['app_name']}" if item.get("app_name") else "") + (f" ｜ **发件人**：{item['sender']}" if item.get("sender") else ""),
+        f"- **来源渠道**：{item['source_label']}"
+        + (f" ｜ **来源软件**：{item['app_name']}" if item.get("app_name") else "")
+        + (f" ｜ **发件人**：{item['sender']}" if item.get("sender") else ""),
         f"- **分类**：{item['category_label']} ｜ **重要度**：{item['importance']}",
-        f"- **记录时间**：{item['created_at']}" + (f" ｜ **原始时间**：{item['received_at']}" if item["received_at"] else ""),
+        f"- **记录时间**：{item['created_at']}"
+        + (f" ｜ **原始时间**：{item['received_at']}" if item["received_at"] else ""),
         "",
     ]
     if item["key_points"]:
@@ -193,7 +337,8 @@ def _format_item_markdown(item: dict[str, Any]) -> str:
     if item["action_items"]:
         lines.append("## 待办跟进")
         for act in item["action_items"]:
-            lines.append(f"- [ ] {act}")
+            mark = "x" if act in completed_set else " "
+            lines.append(f"- [{mark}] {act}")
         lines.append("")
 
     ent = item.get("entities") or {}
@@ -234,6 +379,7 @@ def _format_item_markdown(item: dict[str, Any]) -> str:
 
 def _format_digest_entry(item: dict[str, Any]) -> str:
     time_part = item["created_at"][11:16] if len(item["created_at"]) >= 16 else item["created_at"]
+    completed_set = set(item.get("completed_actions") or [])
     header = f"### [{time_part}] {item['title']}（{item['category_label']} / {item['importance']}）"
     meta_parts = [f"渠道：{item['source_label']}"]
     if item.get("app_name"):
@@ -245,10 +391,18 @@ def _format_digest_entry(item: dict[str, Any]) -> str:
     for kp in item["key_points"]:
         lines.append(f"  - {kp}")
     for act in item["action_items"]:
-        lines.append(f"  - [ ] {act}")
+        mark = "x" if act in completed_set else " "
+        lines.append(f"  - [{mark}] {act}")
     ent = item.get("entities") or {}
     ent_parts = []
-    for k, lbl in [("dates", "时间"), ("amounts", "金额"), ("people", "人物/机构"), ("locations", "地点"), ("codes", "编码/单号"), ("links", "链接")]:
+    for k, lbl in [
+        ("dates", "时间"),
+        ("amounts", "金额"),
+        ("people", "人物/机构"),
+        ("locations", "地点"),
+        ("codes", "编码/单号"),
+        ("links", "链接"),
+    ]:
         vals = ent.get(k) or []
         if vals:
             ent_parts.append(f"{lbl}：{'、'.join(vals)}")
@@ -257,6 +411,255 @@ def _format_digest_entry(item: dict[str, Any]) -> str:
     lines.append(f"- **详情**：`items/{item['id']}.md`")
     lines.append("")
     return "\n".join(lines)
+
+
+def create_pending_item(
+    *,
+    content_hash: str,
+    source: str,
+    app_name: str = "",
+    project_name: str = "",
+    sender: str = "",
+    input_title: str = "",
+    raw_content: str = "",
+    received_at: str = "",
+    model: str = "",
+    image_bytes: bytes | None = None,
+    image_ext: str = ".jpg",
+) -> dict[str, Any]:
+    """Persist an incoming item immediately with status='processing' for instant async ingest."""
+    now = datetime.now(LOCAL_TZ)
+    day_key = now.strftime("%Y-%m-%d")
+    created_at = now.strftime("%Y-%m-%d %H:%M:%S")
+    item_id = f"{now.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+
+    raw_day_dir = RAW_DIR / day_key
+    raw_day_dir.mkdir(parents=True, exist_ok=True)
+    raw_path = raw_day_dir / f"{item_id}.json"
+    image_path = ""
+
+    preview_title = input_title.strip() or (
+        (raw_content.strip().splitlines()[0][:28] + ("…" if len(raw_content.strip()) > 28 else ""))
+        if raw_content.strip()
+        else "截图识别中..."
+    )
+    preview_summary = (
+        raw_content.strip()[:140]
+        if raw_content.strip()
+        else "已接收图片，正在后台调用 AI 提取关键信息..."
+    )
+    group_key = compute_group_key(app_name, project_name, sender, source)
+
+    with _WRITE_LOCK:
+        if image_bytes:
+            safe_ext = image_ext if image_ext.startswith(".") else f".{image_ext}"
+            img_file = raw_day_dir / f"{item_id}{safe_ext}"
+            img_file.write_bytes(image_bytes)
+            image_path = str(img_file)
+
+        raw_payload = {
+            "id": item_id,
+            "source": source,
+            "app_name": app_name,
+            "project_name": project_name,
+            "sender": sender,
+            "input_title": input_title,
+            "raw_content": raw_content,
+            "received_at": received_at,
+            "created_at": created_at,
+            "image_path": image_path,
+            "status": "processing",
+            "model": model,
+        }
+        raw_path.write_text(json.dumps(raw_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        empty_entities = {"dates": [], "amounts": [], "people": [], "locations": [], "codes": [], "links": []}
+        conn = _get_conn()
+        try:
+            conn.execute(
+                """
+                INSERT INTO items (
+                    id, content_hash, source, app_name, project_name, group_key, sender, input_title, raw_content,
+                    received_at, created_at, day_key, title, summary, category,
+                    importance, is_noise, is_read, status, error_message,
+                    key_points_json, action_items_json, completed_actions_json,
+                    entities_json, tags_json, raw_path, image_path, md_path,
+                    model, tokens_used
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item_id,
+                    content_hash,
+                    source,
+                    app_name,
+                    project_name,
+                    group_key,
+                    sender,
+                    input_title,
+                    raw_content,
+                    received_at,
+                    created_at,
+                    day_key,
+                    preview_title,
+                    preview_summary,
+                    "other",
+                    "medium",
+                    0,
+                    0,
+                    "processing",
+                    "",
+                    "[]",
+                    "[]",
+                    "[]",
+                    json.dumps(empty_entities, ensure_ascii=False),
+                    "[]",
+                    str(raw_path),
+                    image_path,
+                    "",
+                    model,
+                    0,
+                ),
+            )
+            row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+            item_dict = _row_to_dict(row)
+            _sync_fts_row(conn, item_dict)
+            conn.commit()
+            return item_dict
+        finally:
+            conn.close()
+
+
+def finalize_item_extraction(
+    item_id: str,
+    *,
+    extracted: dict[str, Any],
+    app_name: str = "",
+    project_name: str = "",
+    sender: str = "",
+    model: str = "",
+    tokens_used: int = 0,
+) -> dict[str, Any] | None:
+    """Update a pending/existing item with LLM extraction results and generate Markdown views."""
+    with _WRITE_LOCK:
+        conn = _get_conn()
+        try:
+            row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+            if not row:
+                return None
+            existing = _row_to_dict(row)
+            old_category = existing["category"]
+            old_day_key = existing["day_key"]
+
+            final_app = app_name or existing["app_name"] or extracted.get("source_app") or ""
+            final_project = project_name or existing["project_name"] or extracted.get("project_name") or ""
+            final_sender = sender or existing["sender"] or extracted.get("sender") or ""
+            final_group = compute_group_key(final_app, final_project, final_sender, existing["source"])
+
+            is_noise = bool(extracted["is_noise"])
+            md_path = existing["md_path"]
+
+            conn.execute(
+                """
+                UPDATE items SET
+                    app_name = ?,
+                    project_name = ?,
+                    group_key = ?,
+                    sender = ?,
+                    title = ?,
+                    summary = ?,
+                    category = ?,
+                    importance = ?,
+                    is_noise = ?,
+                    status = 'ready',
+                    error_message = '',
+                    key_points_json = ?,
+                    action_items_json = ?,
+                    entities_json = ?,
+                    tags_json = ?,
+                    model = ?,
+                    tokens_used = ?
+                WHERE id = ?
+                """,
+                (
+                    final_app,
+                    final_project,
+                    final_group,
+                    final_sender,
+                    extracted["title"],
+                    extracted["summary"],
+                    extracted["category"],
+                    extracted["importance"],
+                    1 if is_noise else 0,
+                    json.dumps(extracted["key_points"], ensure_ascii=False),
+                    json.dumps(extracted["action_items"], ensure_ascii=False),
+                    json.dumps(extracted["entities"], ensure_ascii=False),
+                    json.dumps(extracted["tags"], ensure_ascii=False),
+                    model or existing["model"],
+                    int(tokens_used),
+                    item_id,
+                ),
+            )
+
+            updated_row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+            updated = _row_to_dict(updated_row)
+
+            if not is_noise:
+                md_file = ITEMS_DIR / f"{item_id}.md"
+                md_file.write_text(_format_item_markdown(updated), encoding="utf-8")
+                md_path = str(md_file)
+                conn.execute("UPDATE items SET md_path = ? WHERE id = ?", (md_path, item_id))
+                updated["md_path"] = md_path
+            elif md_path:
+                try:
+                    Path(md_path).unlink(missing_ok=True)
+                except Exception:
+                    pass
+                conn.execute("UPDATE items SET md_path = '' WHERE id = ?", (item_id,))
+                updated["md_path"] = ""
+
+            # Update raw JSON sidecar
+            if updated["raw_path"]:
+                try:
+                    raw_file = Path(updated["raw_path"])
+                    raw_obj = json.loads(raw_file.read_text(encoding="utf-8")) if raw_file.exists() else {}
+                    raw_obj.update(
+                        {
+                            "app_name": final_app,
+                            "project_name": final_project,
+                            "sender": final_sender,
+                            "status": "ready",
+                            "extracted": extracted,
+                            "model": updated["model"],
+                            "tokens_used": int(tokens_used),
+                        }
+                    )
+                    raw_file.write_text(json.dumps(raw_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+                except Exception:
+                    pass
+
+            _sync_fts_row(conn, updated)
+            conn.commit()
+            _rebuild_views_locked(conn, old_day_key, updated["category"])
+            if old_category != updated["category"]:
+                _rebuild_views_locked(conn, old_day_key, old_category)
+            return updated
+        finally:
+            conn.close()
+
+
+def fail_item_extraction(item_id: str, error_message: str) -> dict[str, Any] | None:
+    with _WRITE_LOCK:
+        conn = _get_conn()
+        try:
+            conn.execute(
+                "UPDATE items SET status = 'failed', error_message = ? WHERE id = ?",
+                (error_message[:500], item_id),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+            return _row_to_dict(row) if row else None
+        finally:
+            conn.close()
 
 
 def save_item(
@@ -284,6 +687,7 @@ def save_item(
     raw_day_dir.mkdir(parents=True, exist_ok=True)
     raw_path = raw_day_dir / f"{item_id}.json"
     image_path = ""
+    group_key = compute_group_key(app_name, project_name, sender, source)
 
     with _WRITE_LOCK:
         if image_bytes:
@@ -315,6 +719,7 @@ def save_item(
             "source_label": SOURCE_LABELS.get(source, source),
             "app_name": app_name,
             "project_name": project_name,
+            "group_key": group_key,
             "sender": sender,
             "input_title": input_title,
             "raw_content": raw_content,
@@ -328,12 +733,17 @@ def save_item(
             "importance": extracted["importance"],
             "is_noise": bool(extracted["is_noise"]),
             "is_read": False,
+            "status": "ready",
+            "error_message": "",
             "key_points": extracted["key_points"],
             "action_items": extracted["action_items"],
+            "completed_actions": [],
             "entities": extracted["entities"],
             "tags": extracted["tags"],
             "raw_path": str(raw_path),
             "image_path": image_path,
+            "has_image": bool(image_path),
+            "image_url": f"/api/items/{item_id}/image" if image_path else "",
             "md_path": "",
             "model": model,
             "tokens_used": tokens_used,
@@ -363,12 +773,13 @@ def save_item(
             conn.execute(
                 """
                 INSERT INTO items (
-                    id, content_hash, source, app_name, project_name, sender, input_title, raw_content,
+                    id, content_hash, source, app_name, project_name, group_key, sender, input_title, raw_content,
                     received_at, created_at, day_key, title, summary, category,
-                    importance, is_noise, key_points_json, action_items_json,
+                    importance, is_noise, is_read, status, error_message,
+                    key_points_json, action_items_json, completed_actions_json,
                     entities_json, tags_json, raw_path, image_path, md_path,
                     model, tokens_used
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     item_dict["id"],
@@ -376,6 +787,7 @@ def save_item(
                     item_dict["source"],
                     item_dict["app_name"],
                     item_dict["project_name"],
+                    item_dict["group_key"],
                     item_dict["sender"],
                     item_dict["input_title"],
                     item_dict["raw_content"],
@@ -387,8 +799,12 @@ def save_item(
                     item_dict["category"],
                     item_dict["importance"],
                     1 if item_dict["is_noise"] else 0,
+                    0,
+                    "ready",
+                    "",
                     json.dumps(item_dict["key_points"], ensure_ascii=False),
                     json.dumps(item_dict["action_items"], ensure_ascii=False),
+                    "[]",
                     json.dumps(item_dict["entities"], ensure_ascii=False),
                     json.dumps(item_dict["tags"], ensure_ascii=False),
                     item_dict["raw_path"],
@@ -398,6 +814,7 @@ def save_item(
                     item_dict["tokens_used"],
                 ),
             )
+            _sync_fts_row(conn, item_dict)
             conn.commit()
         finally:
             conn.close()
@@ -405,21 +822,137 @@ def save_item(
     return item_dict
 
 
-def query_items(
+def update_item(item_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+    """Manually edit/reclassify an item or toggle action_item completion."""
+    with _WRITE_LOCK:
+        conn = _get_conn()
+        try:
+            row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+            if not row:
+                return None
+            cur = _row_to_dict(row)
+            old_category = cur["category"]
+            old_day_key = cur["day_key"]
+
+            title = str(updates.get("title", cur["title"])).strip()[:80] or cur["title"]
+            summary = str(updates.get("summary", cur["summary"])).strip() or cur["summary"]
+            app_name = str(updates.get("app_name", cur["app_name"])).strip()[:60]
+            project_name = str(updates.get("project_name", cur["project_name"])).strip()[:48]
+            sender = str(updates.get("sender", cur["sender"])).strip()[:80]
+
+            category = str(updates.get("category", cur["category"])).strip().lower()
+            if category not in CATEGORY_LABELS:
+                category = cur["category"]
+
+            importance = str(updates.get("importance", cur["importance"])).strip().lower()
+            if importance not in ("high", "medium", "low"):
+                importance = cur["importance"]
+
+            is_noise = bool(updates["is_noise"]) if "is_noise" in updates else cur["is_noise"]
+            is_read = bool(updates["is_read"]) if "is_read" in updates else cur["is_read"]
+
+            action_items = cur["action_items"]
+            if "action_items" in updates and isinstance(updates["action_items"], list):
+                action_items = [str(x).strip() for x in updates["action_items"] if str(x).strip()][:20]
+
+            completed_actions = cur["completed_actions"]
+            if "completed_actions" in updates and isinstance(updates["completed_actions"], list):
+                completed_actions = [str(x).strip() for x in updates["completed_actions"] if str(x).strip()][:30]
+            elif "toggle_action" in updates:
+                act_text = str(updates["toggle_action"]).strip()
+                if act_text:
+                    cset = list(completed_actions)
+                    if act_text in cset:
+                        cset = [x for x in cset if x != act_text]
+                    else:
+                        cset.append(act_text)
+                    completed_actions = cset
+
+            tags = cur["tags"]
+            if "tags" in updates and isinstance(updates["tags"], list):
+                tags = [str(x).strip() for x in updates["tags"] if str(x).strip()][:10]
+
+            group_key = compute_group_key(app_name, project_name, sender, cur["source"])
+
+            conn.execute(
+                """
+                UPDATE items SET
+                    title = ?,
+                    summary = ?,
+                    app_name = ?,
+                    project_name = ?,
+                    group_key = ?,
+                    sender = ?,
+                    category = ?,
+                    importance = ?,
+                    is_noise = ?,
+                    is_read = ?,
+                    action_items_json = ?,
+                    completed_actions_json = ?,
+                    tags_json = ?
+                WHERE id = ?
+                """,
+                (
+                    title,
+                    summary,
+                    app_name,
+                    project_name,
+                    group_key,
+                    sender,
+                    category,
+                    importance,
+                    1 if is_noise else 0,
+                    1 if is_read else 0,
+                    json.dumps(action_items, ensure_ascii=False),
+                    json.dumps(completed_actions, ensure_ascii=False),
+                    json.dumps(tags, ensure_ascii=False),
+                    item_id,
+                ),
+            )
+            new_row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+            updated = _row_to_dict(new_row)
+
+            if not is_noise and updated["status"] == "ready":
+                md_file = ITEMS_DIR / f"{item_id}.md"
+                md_file.write_text(_format_item_markdown(updated), encoding="utf-8")
+                if updated["md_path"] != str(md_file):
+                    conn.execute("UPDATE items SET md_path = ? WHERE id = ?", (str(md_file), item_id))
+                    updated["md_path"] = str(md_file)
+            elif is_noise and updated["md_path"]:
+                try:
+                    Path(updated["md_path"]).unlink(missing_ok=True)
+                except Exception:
+                    pass
+                conn.execute("UPDATE items SET md_path = '' WHERE id = ?", (item_id,))
+                updated["md_path"] = ""
+
+            _sync_fts_row(conn, updated)
+            conn.commit()
+            _rebuild_views_locked(conn, old_day_key, category)
+            if old_category != category:
+                _rebuild_views_locked(conn, old_day_key, old_category)
+            return updated
+        finally:
+            conn.close()
+
+
+def _build_filter_clauses(
     *,
     q: str = "",
     category: str = "",
     source: str = "",
     importance: str = "",
     app_name: str = "",
+    group_key: str = "",
     day_key: str = "",
     date_from: str = "",
     date_to: str = "",
     include_noise: bool = False,
     read_status: str = "",
-    limit: int = 50,
-    offset: int = 0,
-) -> tuple[list[dict[str, Any]], int]:
+    status: str = "",
+    has_todos: bool = False,
+    has_codes: bool = False,
+) -> tuple[str, list[Any]]:
     clauses: list[str] = []
     params: list[Any] = []
 
@@ -429,6 +962,9 @@ def query_items(
         clauses.append("is_read = 0")
     elif read_status == "read":
         clauses.append("is_read = 1")
+    if status:
+        clauses.append("status = ?")
+        params.append(status)
     if category:
         clauses.append("category = ?")
         params.append(category)
@@ -441,6 +977,9 @@ def query_items(
     if app_name:
         clauses.append("app_name LIKE ?")
         params.append(f"%{app_name}%")
+    if group_key and group_key != "__ALL__":
+        clauses.append("group_key = ?")
+        params.append(group_key)
     if day_key:
         clauses.append("day_key = ?")
         params.append(day_key)
@@ -450,15 +989,71 @@ def query_items(
     if date_to:
         clauses.append("day_key <= ?")
         params.append(date_to[:10])
+    if has_todos:
+        clauses.append("action_items_json != '[]' AND action_items_json != ''")
+    if has_codes:
+        clauses.append("entities_json LIKE '%\"codes\": [\"%'")
+
     if q:
-        like = f"%{q}%"
-        clauses.append(
-            "(title LIKE ? OR summary LIKE ? OR raw_content LIKE ? OR app_name LIKE ? OR project_name LIKE ? OR sender LIKE ? "
-            "OR key_points_json LIKE ? OR action_items_json LIKE ? OR entities_json LIKE ? OR tags_json LIKE ?)"
-        )
-        params.extend([like] * 10)
+        terms = [t.strip() for t in q.split() if t.strip()][:6]
+        for term in terms:
+            safe_fts = term.replace('"', '""')
+            use_fts = (
+                (_FTS_MODE == "trigram" and len(term) >= 3)
+                or (_FTS_MODE == "unicode61" and term.isascii() and len(term) >= 2)
+            )
+            if use_fts:
+                clauses.append("id IN (SELECT item_id FROM items_fts WHERE items_fts MATCH ?)")
+                params.append(f'"{safe_fts}"')
+            else:
+                like = f"%{term}%"
+                clauses.append(
+                    "(title LIKE ? OR summary LIKE ? OR raw_content LIKE ? OR app_name LIKE ? "
+                    "OR project_name LIKE ? OR group_key LIKE ? OR sender LIKE ? "
+                    "OR key_points_json LIKE ? OR action_items_json LIKE ? "
+                    "OR entities_json LIKE ? OR tags_json LIKE ?)"
+                )
+                params.extend([like] * 11)
 
     where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    return where_sql, params
+
+
+def query_items(
+    *,
+    q: str = "",
+    category: str = "",
+    source: str = "",
+    importance: str = "",
+    app_name: str = "",
+    group_key: str = "",
+    day_key: str = "",
+    date_from: str = "",
+    date_to: str = "",
+    include_noise: bool = False,
+    read_status: str = "",
+    status: str = "",
+    has_todos: bool = False,
+    has_codes: bool = False,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[dict[str, Any]], int]:
+    where_sql, params = _build_filter_clauses(
+        q=q,
+        category=category,
+        source=source,
+        importance=importance,
+        app_name=app_name,
+        group_key=group_key,
+        day_key=day_key,
+        date_from=date_from,
+        date_to=date_to,
+        include_noise=include_noise,
+        read_status=read_status,
+        status=status,
+        has_todos=has_todos,
+        has_codes=has_codes,
+    )
     conn = _get_conn()
     try:
         total = conn.execute(f"SELECT COUNT(*) FROM items {where_sql}", params).fetchone()[0]
@@ -467,6 +1062,211 @@ def query_items(
             [*params, limit, offset],
         ).fetchall()
         return [_row_to_dict(r) for r in rows], int(total)
+    finally:
+        conn.close()
+
+
+def query_groups(
+    *,
+    q: str = "",
+    category: str = "",
+    source: str = "",
+    importance: str = "",
+    app_name: str = "",
+    day_key: str = "",
+    date_from: str = "",
+    date_to: str = "",
+    include_noise: bool = False,
+    read_status: str = "",
+    status: str = "",
+    has_todos: bool = False,
+    has_codes: bool = False,
+) -> dict[str, Any]:
+    """Server-side aggregation of all conversation groups without any 150-item truncation."""
+    where_sql, params = _build_filter_clauses(
+        q=q,
+        category=category,
+        source=source,
+        importance=importance,
+        app_name=app_name,
+        day_key=day_key,
+        date_from=date_from,
+        date_to=date_to,
+        include_noise=include_noise,
+        read_status=read_status,
+        status=status,
+        has_todos=has_todos,
+        has_codes=has_codes,
+    )
+    conn = _get_conn()
+    try:
+        rows = conn.execute(
+            f"""
+            SELECT
+                group_key,
+                COUNT(*) AS cnt,
+                SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END) AS unread_cnt,
+                SUM(CASE WHEN importance = 'high' THEN 1 ELSE 0 END) AS high_cnt,
+                SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END) AS processing_cnt,
+                MAX(created_at) AS latest_time
+            FROM items
+            {where_sql}
+            GROUP BY group_key
+            ORDER BY latest_time DESC
+            """,
+            params,
+        ).fetchall()
+
+        groups: list[dict[str, Any]] = []
+        total_items = 0
+        total_unread = 0
+        latest_all_time = ""
+        latest_all_preview = "汇总所有项目的关键信息"
+
+        for r in rows:
+            gk = r["group_key"] or "其他项目"
+            cnt = int(r["cnt"] or 0)
+            unread = int(r["unread_cnt"] or 0)
+            high_cnt = int(r["high_cnt"] or 0)
+            proc_cnt = int(r["processing_cnt"] or 0)
+            latest_t = r["latest_time"] or ""
+            total_items += cnt
+            total_unread += unread
+
+            # Fetch latest title/summary preview for this group
+            preview_where = (where_sql + " AND group_key = ?") if where_sql else "WHERE group_key = ?"
+            p_row = conn.execute(
+                f"SELECT title, summary FROM items {preview_where} ORDER BY created_at DESC LIMIT 1",
+                [*params, gk],
+            ).fetchone()
+            preview = ""
+            if p_row:
+                preview = p_row["title"] or p_row["summary"] or ""
+            if latest_t > latest_all_time:
+                latest_all_time = latest_t
+                latest_all_preview = preview or latest_all_preview
+
+            groups.append(
+                {
+                    "key": gk,
+                    "name": gk,
+                    "count": cnt,
+                    "unread_count": unread,
+                    "high_count": high_cnt,
+                    "processing_count": proc_cnt,
+                    "latest_time": latest_t,
+                    "preview": preview,
+                }
+            )
+
+        return {
+            "total_items": total_items,
+            "total_unread": total_unread,
+            "all_group": {
+                "key": "__ALL__",
+                "name": "全部汇总",
+                "count": total_items,
+                "unread_count": total_unread,
+                "latest_time": latest_all_time,
+                "preview": latest_all_preview,
+            },
+            "groups": groups,
+        }
+    finally:
+        conn.close()
+
+
+def query_todos(*, include_completed: bool = True, limit: int = 120) -> list[dict[str, Any]]:
+    conn = _get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT * FROM items
+            WHERE is_noise = 0 AND action_items_json != '[]' AND action_items_json != ''
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            item = _row_to_dict(r)
+            done_set = set(item["completed_actions"])
+            for action in item["action_items"]:
+                is_done = action in done_set
+                if not include_completed and is_done:
+                    continue
+                out.append(
+                    {
+                        "id": f"{item['id']}::{hashlib.md5(action.encode('utf-8')).hexdigest()[:8]}",
+                        "item_id": item["id"],
+                        "item_title": item["title"],
+                        "group_key": item["group_key"],
+                        "app_name": item["app_name"],
+                        "importance": item["importance"],
+                        "category_label": item["category_label"],
+                        "created_at": item["created_at"],
+                        "action": action,
+                        "completed": is_done,
+                    }
+                )
+        # Sort open items first, then high importance, then latest
+        imp_rank = {"high": 0, "medium": 1, "low": 2}
+        out.sort(key=lambda x: (1 if x["completed"] else 0, imp_rank.get(x["importance"], 1)), reverse=False)
+        return out
+    finally:
+        conn.close()
+
+
+def query_codes_and_schedules(*, limit: int = 80) -> dict[str, list[dict[str, Any]]]:
+    conn = _get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT * FROM items
+            WHERE is_noise = 0 AND status = 'ready'
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        codes: list[dict[str, Any]] = []
+        schedules: list[dict[str, Any]] = []
+        for r in rows:
+            item = _row_to_dict(r)
+            ent = item["entities"] or {}
+            for code in ent.get("codes") or []:
+                codes.append(
+                    {
+                        "id": f"{item['id']}::code::{code}",
+                        "item_id": item["id"],
+                        "code": code,
+                        "title": item["title"],
+                        "summary": item["summary"],
+                        "app_name": item["app_name"],
+                        "sender": item["sender"],
+                        "group_key": item["group_key"],
+                        "locations": ent.get("locations") or [],
+                        "created_at": item["created_at"],
+                    }
+                )
+            dates = ent.get("dates") or []
+            if dates or item["category"] == "schedule":
+                schedules.append(
+                    {
+                        "id": f"{item['id']}::sched",
+                        "item_id": item["id"],
+                        "title": item["title"],
+                        "summary": item["summary"],
+                        "dates": dates,
+                        "locations": ent.get("locations") or [],
+                        "app_name": item["app_name"],
+                        "group_key": item["group_key"],
+                        "importance": item["importance"],
+                        "created_at": item["created_at"],
+                    }
+                )
+        return {"codes": codes[:50], "schedules": schedules[:50]}
     finally:
         conn.close()
 
@@ -482,7 +1282,7 @@ def get_item(item_id: str) -> dict[str, Any] | None:
 
 def _rebuild_views_locked(conn: sqlite3.Connection, day_key: str, category: str) -> None:
     day_rows = conn.execute(
-        "SELECT * FROM items WHERE is_noise = 0 AND day_key = ? ORDER BY created_at ASC",
+        "SELECT * FROM items WHERE is_noise = 0 AND status = 'ready' AND day_key = ? ORDER BY created_at ASC",
         (day_key,),
     ).fetchall()
     daily_file = DAILY_DIR / f"{day_key}.md"
@@ -495,7 +1295,7 @@ def _rebuild_views_locked(conn: sqlite3.Connection, day_key: str, category: str)
         daily_file.write_text("".join(chunks), encoding="utf-8")
 
     cat_rows = conn.execute(
-        "SELECT * FROM items WHERE is_noise = 0 AND category = ? ORDER BY created_at ASC",
+        "SELECT * FROM items WHERE is_noise = 0 AND status = 'ready' AND category = ? ORDER BY created_at ASC",
         (category,),
     ).fetchall()
     cat_file = CATEGORY_DIR / f"{category}.md"
@@ -521,6 +1321,7 @@ def delete_item(item_id: str) -> bool:
             if not row:
                 return False
             conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+            _delete_fts_row(conn, item_id)
             conn.commit()
             if not row["is_noise"]:
                 _rebuild_views_locked(conn, row["day_key"], row["category"])
@@ -552,6 +1353,9 @@ def get_stats() -> dict[str, Any]:
         unread_useful = conn.execute(
             "SELECT COUNT(*) FROM items WHERE is_noise = 0 AND is_read = 0"
         ).fetchone()[0]
+        processing_count = conn.execute(
+            "SELECT COUNT(*) FROM items WHERE status = 'processing'"
+        ).fetchone()[0]
         tokens = conn.execute("SELECT COALESCE(SUM(tokens_used), 0) FROM items").fetchone()[0]
         by_cat = {
             r["category"]: r["cnt"]
@@ -565,6 +1369,19 @@ def get_stats() -> dict[str, Any]:
                 "SELECT source, COUNT(*) AS cnt FROM items WHERE is_noise = 0 GROUP BY source"
             ).fetchall()
         }
+        # Count open todos
+        pending_todos = 0
+        for r in conn.execute(
+            "SELECT action_items_json, completed_actions_json FROM items WHERE is_noise = 0 AND action_items_json != '[]'"
+        ).fetchall():
+            acts = json.loads(r["action_items_json"] or "[]")
+            done = set(json.loads(r["completed_actions_json"] or "[]"))
+            pending_todos += sum(1 for a in acts if a not in done)
+
+        latest_high = conn.execute(
+            "SELECT id, title, summary, group_key, created_at FROM items WHERE is_noise = 0 AND importance = 'high' AND is_read = 0 ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+
         return {
             "today": today,
             "total_useful": int(total_useful),
@@ -572,9 +1389,12 @@ def get_stats() -> dict[str, Any]:
             "today_useful": int(today_useful),
             "high_priority": int(high_count),
             "unread_useful": int(unread_useful),
+            "processing_count": int(processing_count),
+            "pending_todos": int(pending_todos),
             "total_tokens": int(tokens),
             "by_category": by_cat,
             "by_source": by_src,
+            "latest_unread_high": dict(latest_high) if latest_high else None,
         }
     finally:
         conn.close()
@@ -632,12 +1452,88 @@ def mark_items_read(item_ids: list[str], is_read: bool = True) -> int:
             conn.close()
 
 
-def mark_all_read(is_read: bool = True) -> int:
+def mark_group_read(group_key: str, is_read: bool = True) -> int:
     val = 1 if is_read else 0
     with _WRITE_LOCK:
         conn = _get_conn()
         try:
-            cur = conn.execute("UPDATE items SET is_read = ? WHERE is_read != ?", (val, val))
+            if not group_key or group_key == "__ALL__":
+                cur = conn.execute("UPDATE items SET is_read = ? WHERE is_read != ?", (val, val))
+            else:
+                cur = conn.execute(
+                    "UPDATE items SET is_read = ? WHERE group_key = ? AND is_read != ?",
+                    (val, group_key, val),
+                )
+            conn.commit()
+            return int(cur.rowcount)
+        finally:
+            conn.close()
+
+
+def mark_all_read(is_read: bool = True) -> int:
+    return mark_group_read("__ALL__", is_read=is_read)
+
+
+# MARK: - Persistent Chat History
+
+
+def append_chat_message(
+    group_key: str,
+    role: str,
+    content: str,
+    tokens_used: int = 0,
+) -> dict[str, Any]:
+    gk = (group_key or "__ALL__").strip() or "__ALL__"
+    msg_id = uuid.uuid4().hex
+    now = datetime.now(LOCAL_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    with _WRITE_LOCK:
+        conn = _get_conn()
+        try:
+            conn.execute(
+                """
+                INSERT INTO chat_messages (id, group_key, role, content, created_at, tokens_used)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (msg_id, gk, role, content, now, int(tokens_used)),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return {
+        "id": msg_id,
+        "group_key": gk,
+        "role": role,
+        "content": content,
+        "created_at": now,
+        "tokens_used": int(tokens_used),
+    }
+
+
+def get_chat_history(group_key: str, limit: int = 60) -> list[dict[str, Any]]:
+    gk = (group_key or "__ALL__").strip() or "__ALL__"
+    conn = _get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, group_key, role, content, created_at, tokens_used
+            FROM chat_messages
+            WHERE group_key = ?
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ?
+            """,
+            (gk, limit),
+        ).fetchall()
+        return [dict(r) for r in reversed(rows)]
+    finally:
+        conn.close()
+
+
+def clear_chat_history(group_key: str) -> int:
+    gk = (group_key or "__ALL__").strip() or "__ALL__"
+    with _WRITE_LOCK:
+        conn = _get_conn()
+        try:
+            cur = conn.execute("DELETE FROM chat_messages WHERE group_key = ?", (gk,))
             conn.commit()
             return int(cur.rowcount)
         finally:

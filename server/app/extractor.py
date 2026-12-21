@@ -4,7 +4,7 @@ import asyncio
 import base64
 import json
 import re
-from typing import Any
+from typing import Any, AsyncIterator
 
 import httpx
 
@@ -22,7 +22,7 @@ VALID_CATEGORIES = {
 }
 VALID_IMPORTANCE = {"high", "medium", "low"}
 
-SYSTEM_PROMPT = """你是一个严谨的个人信息提取助手，专门从用户 iPhone 同步过来的短信、iMessage、备忘录、截图等内容中提炼高价值关键信息，用于归档到个人知识库。
+SYSTEM_PROMPT = """你是一个严谨的个人信息提取助手，专门从用户 iPhone / Mac 同步过来的短信、iMessage、通知、邮件、备忘录、截图等内容中提炼高价值关键信息，用于归档到个人知识库。
 
 严格规则：
 1. 只提取原文/图片中真实存在的信息，绝对不要编造。
@@ -242,19 +242,16 @@ CHAT_SYSTEM_PROMPT = """你是用户的专属私人信息管家，运行在严�
 规则：
 1. 严格基于提供的记录作答，绝不编造不存在的通知、金额、时间或联系人。
 2. 如果当前筛选范围内没有相关记录，直接如实说明，并提示用户可放宽时间或分类筛选条件。
-3. 使用清晰的简体中文排版（可用简短要点或列表），直接给结论，不啰嗦。"""
+3. 使用清晰的简体中文 Markdown 排版（支持标题、加粗、无序列表、待办列表），直接给结论，不啰嗦。"""
 
 
-async def chat_with_vault(
+def _build_chat_messages(
     *,
     user_message: str,
     items: list[dict[str, Any]],
     filter_desc: str = "",
     history: list[dict[str, str]] | None = None,
-) -> tuple[str, int]:
-    if not DEEPSEEK_API_KEY:
-        raise RuntimeError("DEEPSEEK_API_KEY is not configured")
-
+) -> list[dict[str, str]]:
     lines = [f"当前筛选范围：{filter_desc or '全部记录'}（共 {len(items)} 条）"]
     if not items:
         lines.append("（当前筛选条件下暂无记录）")
@@ -274,11 +271,19 @@ async def chat_with_vault(
             if kps:
                 lines.append("  要点: " + "；".join(str(x) for x in kps[:8]))
             acts = it.get("action_items") or []
+            done_set = set(it.get("completed_actions") or [])
             if acts:
-                lines.append("  待办: " + "；".join(str(x) for x in acts[:6]))
+                formatted_acts = [f"{'[已完成]' if a in done_set else '[待办]'}{a}" for a in acts[:6]]
+                lines.append("  待办: " + "；".join(formatted_acts))
             ent = it.get("entities") or {}
             ent_bits = []
-            for k, lbl in [("dates", "时间"), ("amounts", "金额"), ("people", "人物"), ("locations", "地点"), ("codes", "编码/单号")]:
+            for k, lbl in [
+                ("dates", "时间"),
+                ("amounts", "金额"),
+                ("people", "人物"),
+                ("locations", "地点"),
+                ("codes", "编码/单号"),
+            ]:
                 vs = ent.get(k) or []
                 if vs:
                     ent_bits.append(f"{lbl}:{','.join(str(v) for v in vs[:5])}")
@@ -295,7 +300,25 @@ async def chat_with_vault(
         if role in ("user", "assistant") and txt:
             messages.append({"role": role, "content": txt[:1500]})
     messages.append({"role": "user", "content": user_message.strip()})
+    return messages
 
+
+async def chat_with_vault(
+    *,
+    user_message: str,
+    items: list[dict[str, Any]],
+    filter_desc: str = "",
+    history: list[dict[str, str]] | None = None,
+) -> tuple[str, int]:
+    if not DEEPSEEK_API_KEY:
+        raise RuntimeError("DEEPSEEK_API_KEY is not configured")
+
+    messages = _build_chat_messages(
+        user_message=user_message,
+        items=items,
+        filter_desc=filter_desc,
+        history=history,
+    )
     payload = {
         "model": DEEPSEEK_MODEL,
         "messages": messages,
@@ -314,3 +337,80 @@ async def chat_with_vault(
     reply = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
     tokens = int((data.get("usage") or {}).get("total_tokens") or 0)
     return reply or "（模型未返回内容，请重试）", tokens
+
+
+async def stream_chat_with_vault(
+    *,
+    user_message: str,
+    items: list[dict[str, Any]],
+    filter_desc: str = "",
+    history: list[dict[str, str]] | None = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """Yield {'type':'delta','content':...} chunks followed by {'type':'done','reply':...,'tokens_used':...}."""
+    if not DEEPSEEK_API_KEY:
+        raise RuntimeError("DEEPSEEK_API_KEY is not configured")
+
+    messages = _build_chat_messages(
+        user_message=user_message,
+        items=items,
+        filter_desc=filter_desc,
+        history=history,
+    )
+    payload = {
+        "model": DEEPSEEK_MODEL,
+        "messages": messages,
+        "temperature": 0.2,
+        "max_tokens": 2048,
+        "stream": True,
+    }
+    headers = {
+        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+        "Content-Type": "application/json",
+    }
+
+    full_parts: list[str] = []
+    tokens_used = 0
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        async with client.stream(
+            "POST",
+            f"{DEEPSEEK_BASE_URL}/chat/completions",
+            headers=headers,
+            json=payload,
+        ) as resp:
+            resp.raise_for_status()
+            ctype = (resp.headers.get("content-type") or "").lower()
+            if "application/json" in ctype:
+                data = json.loads(await resp.aread())
+                choices = data.get("choices") or []
+                reply = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
+                tokens_used = int((data.get("usage") or {}).get("total_tokens") or 0)
+                if reply:
+                    yield {"type": "delta", "content": reply}
+                yield {"type": "done", "reply": reply or "（模型未返回内容，请重试）", "tokens_used": tokens_used}
+                return
+
+            async for raw_line in resp.aiter_lines():
+                line = raw_line.strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data_str)
+                except Exception:
+                    continue
+                usage = chunk.get("usage")
+                if isinstance(usage, dict) and usage.get("total_tokens"):
+                    tokens_used = int(usage["total_tokens"])
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta") or {}
+                piece = delta.get("content")
+                if piece:
+                    full_parts.append(piece)
+                    yield {"type": "delta", "content": piece}
+
+    final_reply = "".join(full_parts).strip() or "（模型未返回内容，请重试）"
+    yield {"type": "done", "reply": final_reply, "tokens_used": tokens_used}
