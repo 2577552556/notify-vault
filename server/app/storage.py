@@ -14,10 +14,34 @@ from .config import CATEGORY_DIR, DAILY_DIR, DB_PATH, ITEMS_DIR, LOCAL_TZ, RAW_D
 _WRITE_LOCK = threading.Lock()
 _FTS_MODE = "none"  # "trigram" | "unicode61" | "none"
 
+DOMAIN_LABELS = {
+    "life": "生活日常",
+    "dev": "AI / 开发",
+    "noise": "噪音拦截",
+}
+
+INTENT_LABELS = {
+    "act_now": "需立即处理",
+    "fyi": "知悉归档",
+    "ignore": "静默噪音",
+}
+
 CATEGORY_LABELS = {
-    "schedule": "日程与约定",
+    # Life domain
+    "pickup": "取件 / 取餐码",
+    "delivery": "快递 / 订单",
+    "finance": "账单 / 财务",
+    "schedule": "日程 / 出行",
+    "social": "重要人际消息",
+    "memo": "个人备忘 / 资料",
+    # Dev / AI Agent domain
+    "dev_blocked": "AI 等你决策",
+    "dev_done": "开发进度 / 已完成",
+    "dev_doc": "方案 / 审计 / 学习",
+    # Noise
+    "noise": "验证码 / 广告噪音",
+    # Legacy compatibility labels
     "todo": "待办事项",
-    "finance": "账单与财务",
     "order": "快递与订单",
     "note": "备忘与笔记",
     "contact": "联系人与信息",
@@ -121,7 +145,9 @@ def init_db() -> None:
                     day_key TEXT NOT NULL,
                     title TEXT NOT NULL,
                     summary TEXT NOT NULL,
+                    domain TEXT NOT NULL DEFAULT 'life',
                     category TEXT NOT NULL,
+                    intent TEXT NOT NULL DEFAULT 'fyi',
                     importance TEXT NOT NULL,
                     is_noise INTEGER NOT NULL DEFAULT 0,
                     is_read INTEGER NOT NULL DEFAULT 0,
@@ -152,6 +178,15 @@ def init_db() -> None:
                 );
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS kv_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                """
+            )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_created ON items(created_at DESC);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_day ON items(day_key);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_category ON items(category);")
@@ -173,9 +208,15 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE items ADD COLUMN error_message TEXT DEFAULT ''")
             if "completed_actions_json" not in cols:
                 conn.execute("ALTER TABLE items ADD COLUMN completed_actions_json TEXT NOT NULL DEFAULT '[]'")
+            if "domain" not in cols:
+                conn.execute("ALTER TABLE items ADD COLUMN domain TEXT NOT NULL DEFAULT 'life'")
+            if "intent" not in cols:
+                conn.execute("ALTER TABLE items ADD COLUMN intent TEXT NOT NULL DEFAULT 'fyi'")
 
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_group_key ON items(group_key);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_status ON items(status);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_items_domain ON items(domain);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_items_intent ON items(intent);")
 
             # Backfill group_key for any legacy rows
             legacy_rows = conn.execute(
@@ -253,6 +294,8 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     )
     image_path = row["image_path"] or ""
     has_image = bool(image_path and Path(image_path).exists())
+    domain = (row["domain"] if "domain" in keys and row["domain"] else "life")
+    intent = (row["intent"] if "intent" in keys and row["intent"] else "fyi")
     return {
         "id": row["id"],
         "source": source,
@@ -268,8 +311,12 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         "day_key": row["day_key"],
         "title": row["title"],
         "summary": row["summary"],
+        "domain": domain,
+        "domain_label": DOMAIN_LABELS.get(domain, domain),
         "category": row["category"],
         "category_label": CATEGORY_LABELS.get(row["category"], row["category"]),
+        "intent": intent,
+        "intent_label": INTENT_LABELS.get(intent, intent),
         "importance": row["importance"],
         "is_noise": bool(row["is_noise"]),
         "is_read": bool(row["is_read"]) if "is_read" in keys else False,
@@ -567,7 +614,9 @@ def finalize_item_extraction(
                     sender = ?,
                     title = ?,
                     summary = ?,
+                    domain = ?,
                     category = ?,
+                    intent = ?,
                     importance = ?,
                     is_noise = ?,
                     status = 'ready',
@@ -587,7 +636,9 @@ def finalize_item_extraction(
                     final_sender,
                     extracted["title"],
                     extracted["summary"],
+                    extracted.get("domain", "noise" if is_noise else "life"),
                     extracted["category"],
+                    extracted.get("intent", "ignore" if is_noise else "fyi"),
                     extracted["importance"],
                     1 if is_noise else 0,
                     json.dumps(extracted["key_points"], ensure_ascii=False),
@@ -774,12 +825,12 @@ def save_item(
                 """
                 INSERT INTO items (
                     id, content_hash, source, app_name, project_name, group_key, sender, input_title, raw_content,
-                    received_at, created_at, day_key, title, summary, category,
+                    received_at, created_at, day_key, title, summary, domain, category, intent,
                     importance, is_noise, is_read, status, error_message,
                     key_points_json, action_items_json, completed_actions_json,
                     entities_json, tags_json, raw_path, image_path, md_path,
                     model, tokens_used
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     item_dict["id"],
@@ -796,7 +847,9 @@ def save_item(
                     item_dict["day_key"],
                     item_dict["title"],
                     item_dict["summary"],
+                    extracted.get("domain", "noise" if item_dict["is_noise"] else "life"),
                     item_dict["category"],
+                    extracted.get("intent", "ignore" if item_dict["is_noise"] else "fyi"),
                     item_dict["importance"],
                     1 if item_dict["is_noise"] else 0,
                     0,
@@ -840,9 +893,17 @@ def update_item(item_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
             project_name = str(updates.get("project_name", cur["project_name"])).strip()[:48]
             sender = str(updates.get("sender", cur["sender"])).strip()[:80]
 
+            domain = str(updates.get("domain", cur["domain"])).strip().lower()
+            if domain not in DOMAIN_LABELS:
+                domain = cur["domain"]
+
             category = str(updates.get("category", cur["category"])).strip().lower()
             if category not in CATEGORY_LABELS:
                 category = cur["category"]
+
+            intent = str(updates.get("intent", cur["intent"])).strip().lower()
+            if intent not in INTENT_LABELS:
+                intent = cur["intent"]
 
             importance = str(updates.get("importance", cur["importance"])).strip().lower()
             if importance not in ("high", "medium", "low"):
@@ -883,7 +944,9 @@ def update_item(item_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
                     project_name = ?,
                     group_key = ?,
                     sender = ?,
+                    domain = ?,
                     category = ?,
+                    intent = ?,
                     importance = ?,
                     is_noise = ?,
                     is_read = ?,
@@ -899,7 +962,9 @@ def update_item(item_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
                     project_name,
                     group_key,
                     sender,
+                    domain,
                     category,
+                    intent,
                     importance,
                     1 if is_noise else 0,
                     1 if is_read else 0,
@@ -939,7 +1004,9 @@ def update_item(item_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
 def _build_filter_clauses(
     *,
     q: str = "",
+    domain: str = "",
     category: str = "",
+    intent: str = "",
     source: str = "",
     importance: str = "",
     app_name: str = "",
@@ -965,9 +1032,15 @@ def _build_filter_clauses(
     if status:
         clauses.append("status = ?")
         params.append(status)
+    if domain:
+        clauses.append("domain = ?")
+        params.append(domain)
     if category:
         clauses.append("category = ?")
         params.append(category)
+    if intent:
+        clauses.append("intent = ?")
+        params.append(intent)
     if source:
         clauses.append("source = ?")
         params.append(source)
@@ -1022,7 +1095,9 @@ def _build_filter_clauses(
 def query_items(
     *,
     q: str = "",
+    domain: str = "",
     category: str = "",
+    intent: str = "",
     source: str = "",
     importance: str = "",
     app_name: str = "",
@@ -1040,7 +1115,9 @@ def query_items(
 ) -> tuple[list[dict[str, Any]], int]:
     where_sql, params = _build_filter_clauses(
         q=q,
+        domain=domain,
         category=category,
+        intent=intent,
         source=source,
         importance=importance,
         app_name=app_name,
@@ -1069,7 +1146,9 @@ def query_items(
 def query_groups(
     *,
     q: str = "",
+    domain: str = "",
     category: str = "",
+    intent: str = "",
     source: str = "",
     importance: str = "",
     app_name: str = "",
@@ -1085,7 +1164,9 @@ def query_groups(
     """Server-side aggregation of all conversation groups without any 150-item truncation."""
     where_sql, params = _build_filter_clauses(
         q=q,
+        domain=domain,
         category=category,
+        intent=intent,
         source=source,
         importance=importance,
         app_name=app_name,
@@ -1374,33 +1455,104 @@ def query_codes_and_schedules(*, limit: int = 80) -> dict[str, list[dict[str, An
         pickup_codes: list[dict[str, Any]] = []
         order_codes: list[dict[str, Any]] = []
         other_codes: list[dict[str, Any]] = []
+        decisions: list[dict[str, Any]] = []
         schedules: list[dict[str, Any]] = []
         for r in rows:
             item = _row_to_dict(r)
             ent = item["entities"] or {}
-            for code in ent.get("codes") or []:
-                code_type = _classify_code(str(code), item)
-                entry = {
-                    "id": f"{item['id']}::code::{code}",
-                    "item_id": item["id"],
-                    "code": code,
-                    "code_type": code_type,
-                    "title": item["title"],
-                    "summary": item["summary"],
-                    "category": item["category"],
-                    "app_name": item["app_name"],
-                    "sender": item["sender"],
-                    "group_key": item["group_key"],
-                    "locations": ent.get("locations") or [],
-                    "is_read": bool(item["is_read"]),
-                    "created_at": item["created_at"],
-                }
-                if code_type == "pickup":
-                    pickup_codes.append(entry)
-                elif code_type == "order":
-                    order_codes.append(entry)
-                else:
-                    other_codes.append(entry)
+
+            # 1. Prefer AI-extracted structured pickup_codes / tracking_numbers directly (no hardcoding!)
+            ai_pickups = ent.get("pickup_codes")
+            ai_trackings = ent.get("tracking_numbers")
+            has_ai_split = isinstance(ai_pickups, list) or isinstance(ai_trackings, list)
+
+            if has_ai_split:
+                for code in (ai_pickups or []):
+                    pickup_codes.append(
+                        {
+                            "id": f"{item['id']}::pickup::{code}",
+                            "item_id": item["id"],
+                            "code": code,
+                            "code_type": "pickup",
+                            "title": item["title"],
+                            "summary": item["summary"],
+                            "domain": item["domain"],
+                            "category": item["category"],
+                            "app_name": item["app_name"],
+                            "sender": item["sender"],
+                            "group_key": item["group_key"],
+                            "locations": ent.get("locations") or [],
+                            "is_read": bool(item["is_read"]),
+                            "created_at": item["created_at"],
+                        }
+                    )
+                for code in (ai_trackings or []):
+                    order_codes.append(
+                        {
+                            "id": f"{item['id']}::order::{code}",
+                            "item_id": item["id"],
+                            "code": code,
+                            "code_type": "order",
+                            "title": item["title"],
+                            "summary": item["summary"],
+                            "domain": item["domain"],
+                            "category": item["category"],
+                            "app_name": item["app_name"],
+                            "sender": item["sender"],
+                            "group_key": item["group_key"],
+                            "locations": ent.get("locations") or [],
+                            "is_read": bool(item["is_read"]),
+                            "created_at": item["created_at"],
+                        }
+                    )
+            else:
+                # Fallback for legacy items not yet reclassified by AI
+                for code in ent.get("codes") or []:
+                    code_type = _classify_code(str(code), item)
+                    entry = {
+                        "id": f"{item['id']}::code::{code}",
+                        "item_id": item["id"],
+                        "code": code,
+                        "code_type": code_type,
+                        "title": item["title"],
+                        "summary": item["summary"],
+                        "domain": item["domain"],
+                        "category": item["category"],
+                        "app_name": item["app_name"],
+                        "sender": item["sender"],
+                        "group_key": item["group_key"],
+                        "locations": ent.get("locations") or [],
+                        "is_read": bool(item["is_read"]),
+                        "created_at": item["created_at"],
+                    }
+                    if code_type == "pickup":
+                        pickup_codes.append(entry)
+                    elif code_type == "order":
+                        order_codes.append(entry)
+                    else:
+                        other_codes.append(entry)
+
+            # 2. AI-flagged decisions / blocked items (need user input or immediate action)
+            if item["category"] == "dev_blocked" or (
+                item["domain"] == "dev" and item["intent"] == "act_now"
+            ):
+                decisions.append(
+                    {
+                        "id": f"{item['id']}::decision",
+                        "item_id": item["id"],
+                        "title": item["title"],
+                        "summary": item["summary"],
+                        "domain": item["domain"],
+                        "category": item["category"],
+                        "category_label": item["category_label"],
+                        "group_key": item["group_key"],
+                        "importance": item["importance"],
+                        "is_read": bool(item["is_read"]),
+                        "action_items": item["action_items"],
+                        "created_at": item["created_at"],
+                    }
+                )
+
             dates = ent.get("dates") or []
             if dates or item["category"] == "schedule":
                 schedules.append(
@@ -1423,8 +1575,60 @@ def query_codes_and_schedules(*, limit: int = 80) -> dict[str, list[dict[str, An
             "order_codes": order_codes[:50],
             "codes": clean_codes[:50],
             "other_codes": other_codes[:30],
+            "decisions": decisions[:50],
             "schedules": schedules[:50],
         }
+    finally:
+        conn.close()
+
+
+def get_ai_classification_rules() -> str:
+    conn = _get_conn()
+    try:
+        row = conn.execute("SELECT value FROM kv_settings WHERE key = 'ai_classification_rules'").fetchone()
+        return str(row["value"]) if row else ""
+    finally:
+        conn.close()
+
+
+def set_ai_classification_rules(rules_text: str) -> str:
+    cleaned = (rules_text or "").strip()[:4000]
+    now = datetime.now(LOCAL_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    with _WRITE_LOCK:
+        conn = _get_conn()
+        try:
+            conn.execute(
+                """
+                INSERT INTO kv_settings (key, value, updated_at)
+                VALUES ('ai_classification_rules', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                """,
+                (cleaned, now),
+            )
+            conn.commit()
+            return cleaned
+        finally:
+            conn.close()
+
+
+def list_items_for_reclassify(*, item_ids: list[str] | None = None, limit: int = 80) -> list[dict[str, Any]]:
+    conn = _get_conn()
+    try:
+        if item_ids:
+            clean = [str(x).strip() for x in item_ids if str(x).strip()][:100]
+            if not clean:
+                return []
+            placeholders = ",".join("?" for _ in clean)
+            rows = conn.execute(
+                f"SELECT * FROM items WHERE id IN ({placeholders}) ORDER BY created_at DESC",
+                clean,
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM items ORDER BY created_at DESC LIMIT ?",
+                (max(1, min(int(limit), 200)),),
+            ).fetchall()
+        return [_row_to_dict(r) for r in rows]
     finally:
         conn.close()
 

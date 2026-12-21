@@ -10,10 +10,24 @@ import httpx
 
 from .config import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
 
+VALID_DOMAINS = {"life", "dev", "noise"}
+VALID_INTENTS = {"act_now", "fyi", "ignore"}
 VALID_CATEGORIES = {
-    "schedule",
-    "todo",
+    # Life
+    "pickup",
+    "delivery",
     "finance",
+    "schedule",
+    "social",
+    "memo",
+    # Dev / AI Agent
+    "dev_blocked",
+    "dev_done",
+    "dev_doc",
+    # Noise
+    "noise",
+    # Legacy fallback
+    "todo",
     "order",
     "note",
     "contact",
@@ -22,41 +36,59 @@ VALID_CATEGORIES = {
 }
 VALID_IMPORTANCE = {"high", "medium", "low"}
 
-SYSTEM_PROMPT = """你是一个严谨的个人信息提取助手，专门从用户 iPhone / Mac 同步过来的短信、iMessage、通知、邮件、备忘录、截图等内容中提炼高价值关键信息，用于归档到个人知识库。
+SYSTEM_PROMPT = """你是一个严谨、聪明的个人信息分类与提取管家，负责对用户 iPhone / Mac 同步过来的短信、通知、邮件、备忘录、截图与 AI Agent 汇报进行**三轴智能分类**和结构化提炼。
 
 严格规则：
 1. 只提取原文/图片中真实存在的信息，绝对不要编造。
 2. 全部输出使用简洁自然的简体中文。
-3. 准确判断噪音（is_noise）：
-   - 一次性登录/注册验证码、纯营销推广/广告/垃圾短信、电商/视频/外卖等 App 的纯促销种草或无实质内容的推荐推送 -> category 设为 "verification_or_ad"，is_noise 设为 true，importance 设为 "low"。
-   - 快递取件码、账单扣款、银行入账、机票火车票、会议日程、重要通知、个人备忘录 -> 不是噪音（is_noise 设为 false）！
-4. 分类（category）只能从以下 8 个枚举值中选 1 个：
-   - "schedule": 日程、会议、预约、时间约定、出行航班/车次时间
-   - "todo": 待办任务、需要回复或处理的事项
-   - "finance": 账单、消费、转账、银行通知、缴费、发票、报销
-   - "order": 快递物流、取件码、电商订单、外卖、酒店预订
-   - "note": 备忘录、灵感、笔记、清单、学习或工作资料
-   - "contact": 联系人、电话号码、地址、账号、名片
-   - "verification_or_ad": 一次性验证码或纯营销广告噪音
-   - "other": 其他有保留价值的信息
-5. 必须仅返回一个合法 JSON 对象，结构如下：
+3. **第一轴 `domain`（顶级场景域，必须 3 选 1）**：
+   - `"life"`：日常生活事务（取件码、快递订单、账单财务、出行日程、真人沟通、个人备忘/资料）。
+   - `"dev"`：AI Agent、软件研发、代码仓库、服务器运维、技术审计与技术学习课程（如 Antigravity、Orca、Cursor、Claude、GitHub、终端等产生的通知）。
+   - `"noise"`：一次性登录/注册验证码、纯营销推广/广告/福利促销/无意义种草推送。
+4. **第二轴 `category`（精准业务子类，必须从以下 10 个枚举中选 1 个）**：
+   - 生活域 (`domain="life"`)：
+     - `"pickup"`：快递取件码、驿站提货码、丰巢/菜鸟/快递柜取件通知、奶茶/餐厅取餐码、门票/团购核销码。
+     - `"delivery"`：不含取件码的快递物流动态（发货/派送/签收）、电商/外卖订单、酒店预订。
+     - `"finance"`：消费扣款、入账、转账、银行通知、信用卡还款、缴费、发票、报销。
+     - `"schedule"`：会议、预约、截止时间、航班/高铁/车次出行安排。
+     - `"social"`：微信/短信/邮件中真人发来的需要回复或保存的重要消息。
+     - `"memo"`：个人备忘录、灵感笔记、联系人/地址/名片、截图收藏。
+   - 开发域 (`domain="dev"`)：
+     - `"dev_blocked"`：AI Agent 或开发任务**卡住等你输入/确认/拍板/审批/报错需处理**（例如「需要输入」「等待确认下一步」「方案决策」「构建失败需介入」）。
+     - `"dev_done"`：AI Agent 或开发任务**已完成/已推送/已修复/已部署/已重启**的进度汇报（纯知悉，无需立即操作）。
+     - `"dev_doc"`：技术方案定稿、代码审计报告、架构梳理、技术课程/学习资料。
+   - 噪音域 (`domain="noise"`)：
+     - `"noise"`：一次性验证码、广告营销、福利促销。
+5. **第三轴 `intent`（行动意图，必须 3 选 1）**：
+   - `"act_now"`：需要用户尽快采取行动（如待取快递 `pickup`、AI 等你输入 `dev_blocked`、临近会议/还款、需要回复的真人消息）。
+   - `"fyi"`：仅需知悉归档（如开发已完成汇报 `dev_done`、普通消费记录、学习笔记 `dev_doc`）。
+   - `"ignore"`：噪音拦截（`is_noise=true`）。
+   - 注意：只有真正需要用户后续去做的事项才放入 `action_items`；纯「已完成/已部署」的开发进度通知，`action_items` 应为空数组 `[]`！
+6. **实体分离规则**：
+   - `entities.pickup_codes`：仅放真正的取件码、取餐码、自提码、核销码（严禁放 git hash、分支名、文件路径、版本号、一次性登录验证码）。
+   - `entities.tracking_numbers`：仅放快递运单号、电商订单号、航班号、火车车次、预约号。
+   - 不要把 git commit hash、分支名（如 `main`）、文件名（如 `foo.py`）或主机名（如 `ws-200`）放进 `pickup_codes` 或 `tracking_numbers`。
+7. 必须仅返回一个合法 JSON 对象，结构如下：
 {
   "title": "简短标题（不超过24字）",
   "summary": "1-2句话提炼的核心关键信息",
-  "source_app": "来源软件或平台名称（如微信、支付宝、信息、邮件、淘宝、京东、美团、日历、招商银行等；无法判断则空字符串）",
-  "sender": "发件人/联系人/发送方机构或号码（如人名、群名、手机号、菜鸟驿站、10086等；无法判断则空字符串）",
-  "project_name": "仅当来源属于 AI Agent 或开发工具（如 Antigravity、Orca、Cursor、Claude、Codex、VS Code、Windsurf、Xcode、GitHub、GitLab、终端等）时，提取具体的开发项目或仓库名称（如 my-app、backend-api、docs-site，尽量统一为简短项目名）；如果是高德地图、微信、淘宝、美团、支付宝、银行、短信等非开发类软件，必须返回空字符串",
-  "category": "上述8个枚举之一",
+  "source_app": "来源软件或平台名称（如微信、支付宝、信息、丰巢、Antigravity等；无法判断则空字符串）",
+  "sender": "发件人/联系人/发送方机构或号码（如人名、菜鸟驿站、丰巢、10086等；无法判断则空字符串）",
+  "project_name": "仅当 domain='dev' 时提取具体开发项目或仓库名（如 notify-vault、xinfer、vlike）；生活类软件必须返回空字符串",
+  "domain": "life | dev | noise",
+  "category": "pickup | delivery | finance | schedule | social | memo | dev_blocked | dev_done | dev_doc | noise",
+  "intent": "act_now | fyi | ignore",
   "importance": "high | medium | low",
   "is_noise": false,
-  "key_points": ["关键事实1（如时间、金额、单号、取件码、地址、核心内容）"],
-  "action_items": ["需要用户后续跟进的具体行动，没有则返回空数组"],
+  "key_points": ["关键事实1"],
+  "action_items": ["仅填真正需要用户跟进的行动项，没有则返回空数组"],
   "entities": {
+    "pickup_codes": ["仅取件码/取餐码/核销码"],
+    "tracking_numbers": ["仅快递单号/订单号/航班号/车次"],
     "dates": ["涉及的具体日期或时间"],
     "amounts": ["涉及金额"],
     "people": ["涉及人名/机构/联系人"],
-    "locations": ["涉及地点/地址"],
-    "codes": ["仅限取件码、取餐码、快递运单号、电商订单号、航班号、火车车次、预约/核销码等生活与业务编号（严禁填入一次性登录验证码、git commit hash、分支名、代码文件路径、版本号或服务器名）"],
+    "locations": ["涉及地点/快递柜位置/地址"],
     "links": ["URL链接"]
   },
   "tags": ["1到4个简短中文标签"]
@@ -85,19 +117,44 @@ def _as_str_list(value: Any, limit: int = 12) -> list[str]:
 
 
 def _normalize_result(raw: dict[str, Any], fallback_title: str, fallback_summary: str) -> dict[str, Any]:
-    category = str(raw.get("category", "other")).strip().lower()
+    category = str(raw.get("category", "memo")).strip().lower()
     if category not in VALID_CATEGORIES:
-        category = "other"
+        category = "memo"
 
     is_noise = bool(raw.get("is_noise", False))
-    if category == "verification_or_ad":
+    if category in ("noise", "verification_or_ad"):
         is_noise = True
+        category = "noise"
+
+    domain = str(raw.get("domain", "")).strip().lower()
+    if domain not in VALID_DOMAINS:
+        if is_noise:
+            domain = "noise"
+        elif category in ("dev_blocked", "dev_done", "dev_doc"):
+            domain = "dev"
+        else:
+            domain = "life"
+    if is_noise:
+        domain = "noise"
+
+    intent = str(raw.get("intent", "")).strip().lower()
+    if intent not in VALID_INTENTS:
+        if is_noise:
+            intent = "ignore"
+        elif category in ("pickup", "dev_blocked"):
+            intent = "act_now"
+        else:
+            intent = "fyi"
+    if is_noise:
+        intent = "ignore"
 
     importance = str(raw.get("importance", "medium")).strip().lower()
     if importance not in VALID_IMPORTANCE:
         importance = "low" if is_noise else "medium"
     if is_noise:
         importance = "low"
+    elif category in ("pickup", "dev_blocked") and importance == "low":
+        importance = "high"
 
     title = str(raw.get("title", "")).strip() or fallback_title or "未命名记录"
     if len(title) > 60:
@@ -106,12 +163,23 @@ def _normalize_result(raw: dict[str, Any], fallback_title: str, fallback_summary
     summary = str(raw.get("summary", "")).strip() or fallback_summary or title
 
     raw_entities = raw.get("entities") if isinstance(raw.get("entities"), dict) else {}
+    pickup_codes = _as_str_list(raw_entities.get("pickup_codes"))
+    tracking_numbers = _as_str_list(raw_entities.get("tracking_numbers"))
+    merged_codes: list[str] = []
+    for c in pickup_codes + tracking_numbers:
+        if c not in merged_codes:
+            merged_codes.append(c)
+    if not merged_codes and domain == "life":
+        merged_codes = _as_str_list(raw_entities.get("codes"))
+
     entities = {
+        "pickup_codes": pickup_codes,
+        "tracking_numbers": tracking_numbers,
         "dates": _as_str_list(raw_entities.get("dates")),
         "amounts": _as_str_list(raw_entities.get("amounts")),
         "people": _as_str_list(raw_entities.get("people")),
         "locations": _as_str_list(raw_entities.get("locations")),
-        "codes": _as_str_list(raw_entities.get("codes")),
+        "codes": merged_codes,
         "links": _as_str_list(raw_entities.get("links")),
     }
 
@@ -124,7 +192,9 @@ def _normalize_result(raw: dict[str, Any], fallback_title: str, fallback_summary
         "source_app": source_app,
         "sender": sender_val,
         "project_name": project_name,
+        "domain": domain,
         "category": category,
+        "intent": intent,
         "importance": importance,
         "is_noise": is_noise,
         "key_points": _as_str_list(raw.get("key_points"), limit=15),
@@ -144,6 +214,7 @@ async def extract_key_info(
     received_at: str = "",
     image_bytes: bytes | None = None,
     image_mime: str = "image/jpeg",
+    custom_rules: str = "",
 ) -> tuple[dict[str, Any], int]:
     if not DEEPSEEK_API_KEY:
         raise RuntimeError("DEEPSEEK_API_KEY is not configured")
@@ -173,10 +244,17 @@ async def extract_key_info(
     else:
         user_content = user_text
 
+    sys_prompt = SYSTEM_PROMPT
+    if custom_rules and custom_rules.strip():
+        sys_prompt += (
+            "\n\n=== 用户自定义分类偏好（优先级最高，请严格遵守） ===\n"
+            + custom_rules.strip()
+        )
+
     payload = {
         "model": DEEPSEEK_MODEL,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": sys_prompt},
             {"role": "user", "content": user_content},
         ],
         "response_format": {"type": "json_object"},

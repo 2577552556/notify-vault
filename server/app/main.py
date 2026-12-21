@@ -26,6 +26,8 @@ from .config import DEEPSEEK_MODEL, LOCAL_TZ, VAULT_TOKEN
 from .extractor import chat_with_vault, extract_key_info, stream_chat_with_vault
 from .storage import (
     CATEGORY_LABELS,
+    DOMAIN_LABELS,
+    INTENT_LABELS,
     SOURCE_LABELS,
     append_chat_message,
     clear_chat_history,
@@ -35,11 +37,13 @@ from .storage import (
     fail_item_extraction,
     finalize_item_extraction,
     find_by_hash,
+    get_ai_classification_rules,
     get_chat_history,
     get_item,
     get_items_by_ids,
     get_stats,
     init_db,
+    list_items_for_reclassify,
     mark_all_read,
     mark_group_read,
     mark_items_read,
@@ -50,6 +54,7 @@ from .storage import (
     read_category_md,
     read_daily_digest,
     save_item,
+    set_ai_classification_rules,
     update_item,
 )
 
@@ -200,9 +205,81 @@ def auth_check(username: str = Depends(require_user)) -> dict[str, Any]:
         "ok": True,
         "username": username,
         "model": DEEPSEEK_MODEL,
+        "domains": DOMAIN_LABELS,
         "categories": CATEGORY_LABELS,
+        "intents": INTENT_LABELS,
         "sources": SOURCE_LABELS,
     }
+
+
+@app.get("/api/settings/classification-rules")
+def api_get_classification_rules(_: str = Depends(require_user)) -> dict[str, Any]:
+    return {"rules": get_ai_classification_rules()}
+
+
+@app.put("/api/settings/classification-rules")
+async def api_set_classification_rules(request: Request, _: str = Depends(require_user)) -> dict[str, Any]:
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="无效请求") from exc
+    rules = set_ai_classification_rules(str(body.get("rules") or ""))
+    return {"ok": True, "rules": rules}
+
+
+@app.post("/api/items/reclassify")
+async def api_reclassify_items(request: Request, _: str = Depends(require_user)) -> dict[str, Any]:
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    item_ids = body.get("item_ids") if isinstance(body.get("item_ids"), list) else None
+    limit = int(body.get("limit") or 60)
+    custom_rules = get_ai_classification_rules()
+    targets = list_items_for_reclassify(item_ids=item_ids, limit=limit)
+    if not targets:
+        return {"ok": True, "total": 0, "updated": 0, "failed": 0}
+
+    async def _reclassify_one(it: dict[str, Any]) -> bool:
+        async with _EXTRACT_SEM:
+            try:
+                img_bytes = None
+                img_mime = "image/jpeg"
+                if it.get("image_path"):
+                    p = Path(it["image_path"])
+                    if p.exists():
+                        img_bytes = p.read_bytes()
+                        img_mime = mimetypes.guess_type(str(p))[0] or "image/jpeg"
+                extracted, tokens = await extract_key_info(
+                    source=it.get("source") or "other",
+                    content=it.get("raw_content") or it.get("summary") or it.get("title") or "",
+                    app_name=it.get("app_name") or "",
+                    sender=it.get("sender") or "",
+                    input_title=it.get("input_title") or "",
+                    received_at=it.get("received_at") or "",
+                    image_bytes=img_bytes,
+                    image_mime=img_mime,
+                    custom_rules=custom_rules,
+                )
+                finalize_item_extraction(
+                    it["id"],
+                    extracted=extracted,
+                    app_name=it.get("app_name") or extracted.get("source_app") or "",
+                    project_name=it.get("project_name") or extracted.get("project_name") or "",
+                    sender=it.get("sender") or extracted.get("sender") or "",
+                    model=DEEPSEEK_MODEL,
+                    tokens_used=tokens,
+                )
+                return True
+            except Exception as exc:
+                logger.warning("reclassify failed for %s: %s", it.get("id"), exc)
+                return False
+
+    results = await asyncio.gather(*(_reclassify_one(it) for it in targets))
+    updated = sum(1 for ok in results if ok)
+    return {"ok": True, "total": len(targets), "updated": updated, "failed": len(targets) - updated}
 
 
 @app.get("/api/config/ingest-info")
@@ -270,6 +347,7 @@ async def _run_background_extraction(
                 received_at=received_at,
                 image_bytes=image_bytes,
                 image_mime=image_mime,
+                custom_rules=get_ai_classification_rules(),
             )
             finalize_item_extraction(
                 item_id,
@@ -379,6 +457,7 @@ async def _process_one(
             received_at=received_at,
             image_bytes=image_bytes,
             image_mime=image_mime,
+            custom_rules=get_ai_classification_rules(),
         )
         final_app = app_name or extracted.get("source_app") or ""
         final_project = project_name or extracted.get("project_name") or ""
@@ -622,7 +701,9 @@ async def ingest_batch(request: Request, _: str = Depends(require_ingest_auth)) 
 @app.get("/api/groups")
 def list_groups(
     q: str = Query(default=""),
+    domain: str = Query(default=""),
     category: str = Query(default=""),
+    intent: str = Query(default=""),
     source: str = Query(default=""),
     importance: str = Query(default=""),
     app_name: str = Query(default=""),
@@ -638,7 +719,9 @@ def list_groups(
 ) -> dict[str, Any]:
     return query_groups(
         q=q.strip(),
+        domain=domain.strip().lower(),
         category=category.strip(),
+        intent=intent.strip().lower(),
         source=source.strip(),
         importance=importance.strip(),
         app_name=app_name.strip(),
@@ -656,7 +739,9 @@ def list_groups(
 @app.get("/api/items")
 def list_items(
     q: str = Query(default=""),
+    domain: str = Query(default=""),
     category: str = Query(default=""),
+    intent: str = Query(default=""),
     source: str = Query(default=""),
     importance: str = Query(default=""),
     app_name: str = Query(default=""),
@@ -675,7 +760,9 @@ def list_items(
 ) -> dict[str, Any]:
     items, total = query_items(
         q=q.strip(),
+        domain=domain.strip().lower(),
         category=category.strip(),
+        intent=intent.strip().lower(),
         source=source.strip(),
         importance=importance.strip(),
         app_name=app_name.strip(),

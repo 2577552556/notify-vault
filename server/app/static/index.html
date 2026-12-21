@@ -588,6 +588,9 @@
         </button>
       </div>
       <div class="rail-bottom">
+        <button class="rail-btn" title="AI 分类规则与智能重分类" onclick="openAIRulesModal()">
+          <svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 16.8l-6.2 4.5 2.4-7.4L2 9.4h7.6z"/></svg>
+        </button>
         <button class="rail-btn" title="立即刷新" onclick="refreshAll(true)">
           <svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
         </button>
@@ -620,6 +623,12 @@
         </div>
       </div>
 
+      <div class="quick-strip" id="domainStrip" style="border-bottom:1px solid #f0f0f0;padding-bottom:6px">
+        <span class="qchip active" data-dom="" onclick="setDomain('')">全部场景</span>
+        <span class="qchip" data-dom="life" onclick="setDomain('life')">🏠 生活日常</span>
+        <span class="qchip" data-dom="dev" onclick="setDomain('dev')">🤖 AI / 开发</span>
+      </div>
+
       <div class="quick-strip" id="quickStrip">
         <span class="qchip active" data-q="all" onclick="applyQuickFilter('all')">全部</span>
         <span class="qchip" style="background:#e6f8ee;color:#06ad56;border-color:#9be5bc;font-weight:600" onclick="openPickupCodes()">📦 取件码</span>
@@ -650,13 +659,15 @@
           <div class="flt-lbl">内容分类</div>
           <div class="flt-pills" id="catPills">
             <span class="flt-pill active" data-cat="" onclick="setCat('')">全部</span>
-            <span class="flt-pill" data-cat="schedule" onclick="setCat('schedule')">日程</span>
-            <span class="flt-pill" data-cat="todo" onclick="setCat('todo')">待办</span>
-            <span class="flt-pill" data-cat="finance" onclick="setCat('finance')">财务</span>
-            <span class="flt-pill" data-cat="order" onclick="setCat('order')">订单</span>
-            <span class="flt-pill" data-cat="note" onclick="setCat('note')">备忘</span>
-            <span class="flt-pill" data-cat="contact" onclick="setCat('contact')">联系</span>
-            <span class="flt-pill" data-cat="other" onclick="setCat('other')">其他</span>
+            <span class="flt-pill" data-cat="pickup" onclick="setCat('pickup')">取件码</span>
+            <span class="flt-pill" data-cat="delivery" onclick="setCat('delivery')">快递订单</span>
+            <span class="flt-pill" data-cat="finance" onclick="setCat('finance')">账单财务</span>
+            <span class="flt-pill" data-cat="schedule" onclick="setCat('schedule')">日程出行</span>
+            <span class="flt-pill" data-cat="social" onclick="setCat('social')">人际消息</span>
+            <span class="flt-pill" data-cat="memo" onclick="setCat('memo')">备忘资料</span>
+            <span class="flt-pill" data-cat="dev_blocked" onclick="setCat('dev_blocked')">AI等决策</span>
+            <span class="flt-pill" data-cat="dev_done" onclick="setCat('dev_done')">开发完成</span>
+            <span class="flt-pill" data-cat="dev_doc" onclick="setCat('dev_doc')">方案学习</span>
           </div>
         </div>
         <div class="flt-row flt-grid2">
@@ -754,6 +765,7 @@
           <div class="topbar-title">行动中心</div>
           <div class="seg-tabs">
             <button class="seg-tab active" data-hub="codes" onclick="switchHubTab('codes')">📦 取件码</button>
+            <button class="seg-tab" data-hub="decisions" onclick="switchHubTab('decisions')">🚨 等决策</button>
             <button class="seg-tab" data-hub="todos" onclick="switchHubTab('todos')">待办</button>
             <button class="seg-tab" data-hub="schedules" onclick="switchHubTab('schedules')">日程</button>
           </div>
@@ -907,6 +919,7 @@
         <button class="ghost" style="padding:4px 10px;font-size:12.5px" onclick="closeMobileMore()">关闭</button>
       </div>
       <div class="m-sheet-group">
+        <button class="m-sheet-item" onclick="closeMobileMore();openAIRulesModal()"><span>🧠 AI 分类规则与一键重分类</span><span style="color:#9ca3af">›</span></button>
         <button class="m-sheet-item" onclick="closeMobileMore();switchView('raw')"><span>📄 完整原始记录</span><span style="color:#9ca3af">›</span></button>
         <button class="m-sheet-item" onclick="closeMobileMore();switchView('guide')"><span>⚡ iPhone 快捷指令接入向导</span><span style="color:#9ca3af">›</span></button>
         <button class="m-sheet-item" onclick="closeMobileMore();refreshAll(true)"><span>🔄 立即同步服务器</span><span style="color:#9ca3af">›</span></button>
@@ -921,6 +934,26 @@
   <!-- Lightbox Modal for Screenshot Preview -->
   <div id="imgModal" class="modal-mask hidden" onclick="this.classList.add('hidden')">
     <img id="imgModalSrc" style="max-width:92vw;max-height:90vh;border-radius:10px;box-shadow:0 16px 40px rgba(0,0,0,.4)" />
+  </div>
+
+  <!-- AI Classification Rules & Reclassify Modal -->
+  <div id="aiRulesModal" class="modal-mask hidden" onclick="if(event.target===this)closeAIRulesModal()">
+    <div class="modal-box" style="width:460px">
+      <h3>🧠 AI 智能分类规则</h3>
+      <p style="font-size:12px;color:var(--muted);margin:0 0 10px;line-height:1.5">
+        用自然语言告诉 AI 你希望如何分类（无需改代码）。系统会自动识别「生活 / AI 开发 / 噪音」及「取件码 / AI 等决策 / 开发完成」等子类，并优先遵守你下面的自定义规则：
+      </p>
+      <div class="form-row">
+        <label>我的自定义自然语言规则（可选）</label>
+        <textarea id="aiRulesInput" rows="5" placeholder="例如：&#10;1. 所有美团/瑞幸取餐码都归为 pickup（取件码）&#10;2. 所有 GPU/技术课程归为 dev_doc，重要度设为 low&#10;3. 招商银行超过 500 元的扣款标为高优"></textarea>
+      </div>
+      <div id="aiRulesMsg" class="msg-line"></div>
+      <div class="modal-actions" style="flex-wrap:wrap">
+        <button class="ghost" onclick="closeAIRulesModal()">关闭</button>
+        <button class="ghost" id="reclassifyBtn" onclick="runAIReclassify()">✨ AI 重分类历史记录</button>
+        <button id="saveRulesBtn" onclick="saveAIRules()">保存规则</button>
+      </div>
+    </div>
   </div>
 
   <!-- Password Modal -->
@@ -963,7 +996,7 @@ let lastProcessingCount = 0;
 let pollTimer = null;
 let searchTimer = null;
 let loggedUser = '';
-let fltState = { category: '', read_status: '', importance: '', status: '', has_todos: false, date_from: '', date_to: '' };
+let fltState = { domain: '', category: '', read_status: '', importance: '', status: '', has_todos: false, date_from: '', date_to: '' };
 
 function toast(msg) {
   const el = $('toast');
@@ -1212,6 +1245,12 @@ function onCustomDate() {
   applyFilters();
 }
 
+function setDomain(dom) {
+  fltState.domain = dom;
+  document.querySelectorAll('#domainStrip .qchip').forEach(el => el.classList.toggle('active', el.dataset.dom === dom));
+  applyFilters();
+}
+
 function setCat(cat) {
   fltState.category = cat;
   document.querySelectorAll('#catPills .flt-pill').forEach(el => el.classList.toggle('active', el.dataset.cat === cat));
@@ -1223,8 +1262,9 @@ function resetFilters() {
   $('srcFilter').value = '';
   $('impFilter').value = '';
   $('noiseFilter').checked = false;
-  fltState = { category: '', read_status: '', importance: '', status: '', has_todos: false, date_from: '', date_to: '' };
+  fltState = { domain: '', category: '', read_status: '', importance: '', status: '', has_todos: false, date_from: '', date_to: '' };
   $('dateFrom').value = ''; $('dateTo').value = '';
+  document.querySelectorAll('#domainStrip .qchip').forEach(el => el.classList.toggle('active', el.dataset.dom === ''));
   document.querySelectorAll('#catPills .flt-pill').forEach(el => el.classList.toggle('active', el.dataset.cat === ''));
   document.querySelectorAll('#timePills .flt-pill').forEach(el => el.classList.toggle('active', el.dataset.days === 'all'));
   document.querySelectorAll('#quickStrip .qchip').forEach(el => el.classList.toggle('active', el.dataset.q === 'all'));
@@ -1237,6 +1277,7 @@ function buildFilterParams() {
   const src = $('srcFilter').value;
   const imp = $('impFilter').value || fltState.importance;
   if (q) p.set('q', q);
+  if (fltState.domain) p.set('domain', fltState.domain);
   if (fltState.category) p.set('category', fltState.category);
   if (src) p.set('source', src);
   if (imp) p.set('importance', imp);
@@ -1338,6 +1379,8 @@ function renderConvList() {
 
 async function selectGroup(key) {
   selectedGroupKey = key;
+  const grpBefore = key !== ALL_GROUP ? serverGroups.find(g => g.key === key) : null;
+  const hadUnread = Boolean(grpBefore && grpBefore.unread_count > 0);
   const appEl = $('appView');
   const enteringDetail = isMobileLayout() && currentView === 'inbox' && !appEl.classList.contains('in-inbox-detail');
   appEl.classList.add('mobile-detail');
@@ -1349,6 +1392,24 @@ async function selectGroup(key) {
   }
   renderConvList();
   await loadGroupItems(true);
+  if (selectedGroupKey !== key) return;
+
+  if (key !== ALL_GROUP && (hadUnread || currentItems.some(x => !x.is_read))) {
+    const grp = serverGroups.find(g => g.key === key);
+    if (grp && grp.unread_count > 0) {
+      allGroupMeta.unread_count = Math.max(0, (allGroupMeta.unread_count || 0) - grp.unread_count);
+      grp.unread_count = 0;
+    }
+    currentItems.forEach(x => { x.is_read = true; });
+    renderConvList();
+    renderItems();
+    api('/api/items/mark-read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ group_key: key, is_read: true })
+    }).then(() => Promise.all([loadStats(), loadGroups()])).catch(() => {});
+  }
+
   if (!$('aiDrawer').classList.contains('hidden')) {
     await loadChatHistory();
   }
@@ -1740,13 +1801,81 @@ function openPickupCodes() {
   switchView('actions');
 }
 
+async function openAIRulesModal() {
+  $('aiRulesMsg').textContent = '';
+  $('aiRulesModal').classList.remove('hidden');
+  try {
+    const res = await api('/api/settings/classification-rules');
+    const data = await res.json();
+    $('aiRulesInput').value = data.rules || '';
+  } catch {}
+}
+
+function closeAIRulesModal() {
+  $('aiRulesModal').classList.add('hidden');
+}
+
+async function saveAIRules() {
+  const btn = $('saveRulesBtn');
+  const msg = $('aiRulesMsg');
+  btn.disabled = true;
+  msg.className = 'msg-line';
+  msg.textContent = '正在保存...';
+  try {
+    const res = await api('/api/settings/classification-rules', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rules: $('aiRulesInput').value })
+    });
+    if (!res.ok) throw new Error('保存失败');
+    msg.className = 'msg-line ok';
+    msg.textContent = '已保存！后续新消息及 AI 重分类都会遵守该规则。';
+  } catch (e) {
+    msg.className = 'msg-line err';
+    msg.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function runAIReclassify() {
+  const btn = $('reclassifyBtn');
+  const msg = $('aiRulesMsg');
+  btn.disabled = true;
+  msg.className = 'msg-line';
+  msg.textContent = 'AI 正在按三轴模型与自定义规则重新整理历史记录，请稍候...';
+  try {
+    await api('/api/settings/classification-rules', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rules: $('aiRulesInput').value })
+    });
+    const res = await api('/api/items/reclassify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ limit: 80 })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || '重分类失败');
+    msg.className = 'msg-line ok';
+    msg.textContent = `AI 重分类完成：已更新 ${data.updated}/${data.total} 条记录！`;
+    await refreshAll(true);
+    if (currentView === 'actions') await loadActionHub();
+  } catch (e) {
+    msg.className = 'msg-line err';
+    msg.textContent = '失败：' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function toggleCodePicked(itemId, isRead) {
   await api('/api/items/mark-read', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ item_ids: [itemId], is_read: isRead })
   });
-  showToast(isRead ? '已标记为已取件' : '已恢复为待取件');
+  toast(isRead ? '已标记为已处理' : '已恢复为待处理');
   await Promise.all([loadActionHub(), loadStats(), loadGroups()]);
 }
 
@@ -1830,6 +1959,25 @@ async function loadActionHub() {
       }
 
       pane.innerHTML = blocks.join('');
+    } else if (currentHubTab === 'decisions') {
+      const decs = data.decisions || [];
+      if (!decs.length) {
+        pane.innerHTML = '<div class="panel-card" style="text-align:center;color:var(--muted)">暂无等待你决策或输入的 AI 任务 🎉</div>';
+        return;
+      }
+      const sorted = [...decs].sort((a, b) => Number(Boolean(a.is_read)) - Number(Boolean(b.is_read)));
+      pane.innerHTML = `<div class="panel-card">
+        <div style="font-size:12.5px;font-weight:600;color:var(--danger);margin-bottom:8px">🚨 AI 识别到以下任务等你确认 / 输入（${decs.length}）</div>
+        ${sorted.map(d => `
+        <div class="hub-row" style="${d.is_read ? 'opacity:.55' : ''}">
+          <div style="min-width:0;flex:1">
+            <div style="font-weight:600">${esc(d.title)}</div>
+            <div style="font-size:12.5px;color:#374151;margin-top:3px">${esc(d.summary)}</div>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:3px">${esc(d.group_key)} · ${esc(shortTime(d.created_at))}</div>
+          </div>
+          <button class="ghost" style="padding:5px 10px;font-size:12px;flex-shrink:0" onclick="toggleCodePicked('${esc(d.item_id)}', ${!d.is_read})">${d.is_read ? '恢复' : '已处理'}</button>
+        </div>`).join('')}
+      </div>`;
     } else {
       const scheds = data.schedules || [];
       if (!scheds.length) {
