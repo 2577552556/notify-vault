@@ -1,0 +1,17 @@
+[Unit]
+Description=Notify Vault - AI Key Info Extraction Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/notify-vault/server
+EnvironmentFile=/opt/notify-vault/server/.env
+ExecStart=/opt/notify-vault/server/.venv/bin/uvicorn app.main:app --host ${HOST} --port ${PORT} --proxy-headers
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

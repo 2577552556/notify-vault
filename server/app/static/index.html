@@ -1,0 +1,1205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>关键信息库 · AI 信息管家</title>
+  <style>
+    :root {
+      --wx-green: #07c160;
+      --wx-green-hover: #06ad56;
+      --wx-bubble-green: #95ec69;
+      --wx-rail: #2e2e2e;
+      --wx-rail-icon: #9e9e9e;
+      --wx-side-bg: #f7f7f7;
+      --wx-list-hover: #ececec;
+      --wx-list-active: #dedede;
+      --wx-main-bg: #f5f5f5;
+      --wx-border: #e5e5e5;
+      --wx-text: #191919;
+      --wx-muted: #888888;
+      --wx-danger: #fa5151;
+      --wx-blue: #576b95;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%; width: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--wx-main-bg); color: var(--wx-text); font-size: 14px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .hidden { display: none !important; }
+    button {
+      font: inherit; cursor: pointer; border: none; border-radius: 6px;
+      padding: 7px 14px; background: var(--wx-green); color: #fff; font-weight: 500;
+      transition: background .15s;
+    }
+    button:hover { background: var(--wx-green-hover); }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    button.ghost { background: #fff; color: var(--wx-text); border: 1px solid #dcdcdc; }
+    button.ghost:hover { background: #f2f2f2; }
+    button.danger { background: transparent; color: var(--wx-danger); border: 1px solid #ffd4d4; padding: 3px 8px; font-size: 12px; }
+    button.danger:hover { background: #fff1f1; }
+    input, select, textarea {
+      font: inherit; border: 1px solid #e0e0e0; border-radius: 6px;
+      padding: 7px 10px; background: #fff; color: var(--wx-text); outline: none;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--wx-green); }
+
+    /* 登录页 */
+    #loginView {
+      height: 100vh; width: 100vw; display: flex; align-items: center; justify-content: center;
+      background: #ededed;
+    }
+    .wx-login-card {
+      width: 348px; max-width: 92vw; background: #fff; border-radius: 10px;
+      padding: 34px 30px 26px; box-shadow: 0 8px 28px rgba(0,0,0,.08); text-align: center;
+    }
+    .wx-logo {
+      width: 54px; height: 54px; margin: 0 auto 12px; border-radius: 13px;
+      background: var(--wx-green); color: #fff; font-size: 26px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 4px 12px rgba(7,193,96,.25);
+    }
+    .wx-login-card h2 { margin: 0 0 6px; font-size: 19px; font-weight: 600; }
+    .wx-login-sub { margin: 0 0 20px; font-size: 12px; color: var(--wx-muted); }
+    .wx-field { text-align: left; margin-bottom: 12px; }
+    .wx-field input {
+      width: 100%; border: none; border-bottom: 1px solid #e5e5e5; border-radius: 0;
+      padding: 10px 4px; background: transparent; font-size: 14px;
+    }
+    .wx-field input:focus { border-bottom-color: var(--wx-green); }
+    .wx-remember {
+      display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #555;
+      margin: 10px 0 14px; text-align: left; cursor: pointer; user-select: none;
+    }
+    .wx-login-btn { width: 100%; padding: 10px; font-size: 15px; }
+    .wx-msg { font-size: 12.5px; margin-top: 8px; min-height: 18px; }
+    .wx-msg.err { color: var(--wx-danger); }
+    .wx-msg.ok { color: var(--wx-green); }
+
+    /* 三栏微信布局 */
+    #appView { display: flex; height: 100vh; width: 100vw; overflow: hidden; }
+
+    /* 左栏：深灰导航 */
+    .wx-rail {
+      width: 64px; flex-shrink: 0; background: var(--wx-rail);
+      display: flex; flex-direction: column; align-items: center;
+      padding: 16px 0 14px; user-select: none;
+    }
+    .wx-avatar {
+      width: 38px; height: 38px; border-radius: 6px; background: var(--wx-green);
+      color: #fff; font-weight: 700; font-size: 14px;
+      display: flex; align-items: center; justify-content: center; margin-bottom: 22px;
+    }
+    .rail-nav { display: flex; flex-direction: column; gap: 12px; flex: 1; align-items: center; }
+    .rail-bottom { display: flex; flex-direction: column; gap: 10px; align-items: center; }
+    .rail-btn {
+      width: 42px; height: 42px; border-radius: 8px; background: transparent;
+      color: var(--wx-rail-icon); display: flex; align-items: center; justify-content: center;
+      padding: 0; position: relative;
+    }
+    .rail-btn:hover { background: rgba(255,255,255,.08); color: #e5e5e5; }
+    .rail-btn.active { color: var(--wx-green); background: rgba(7,193,96,.12); }
+    .rail-btn svg { width: 22px; height: 22px; fill: currentColor; }
+    .rail-badge {
+      position: absolute; top: 3px; right: 3px; min-width: 16px; height: 16px; padding: 0 4px;
+      border-radius: 999px; background: var(--wx-danger); color: #fff;
+      font-size: 10px; line-height: 16px; text-align: center; font-weight: 600;
+    }
+
+    /* 中栏：搜索筛选 + 按项目/软件分组的微信会话列表 */
+    .wx-conv-col {
+      width: 300px; flex-shrink: 0; background: var(--wx-side-bg);
+      border-right: 1px solid var(--wx-border);
+      display: flex; flex-direction: column; height: 100%; overflow: hidden;
+    }
+    .wx-side-head {
+      padding: 10px 10px 8px; border-bottom: 1px solid #eaeaea; background: var(--wx-side-bg);
+    }
+    .wx-search-row { display: flex; gap: 6px; align-items: center; }
+    .wx-search-input {
+      flex: 1; background: #e9e9e9; border: 1px solid transparent; padding: 6px 9px; font-size: 12.5px;
+    }
+    .wx-search-input:focus { background: #fff; border-color: var(--wx-green); }
+    .wx-filter-toggle {
+      padding: 5px 8px; font-size: 12px; background: #e9e9e9; color: #444;
+    }
+    .wx-filter-toggle.open { background: #e6f8ee; color: #06ad56; }
+
+    /* 紧凑筛选抽屉 */
+    .wx-filter-panel {
+      padding: 10px; background: #f2f2f2; border-bottom: 1px solid #e5e5e5;
+      font-size: 12px;
+    }
+    .flt-row { margin-bottom: 8px; }
+    .flt-row:last-child { margin-bottom: 0; }
+    .flt-lbl { font-size: 11px; color: var(--wx-muted); margin-bottom: 4px; font-weight: 600; }
+    .flt-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+    .flt-pill {
+      padding: 2px 7px; border-radius: 4px; font-size: 11.5px; cursor: pointer;
+      background: #e5e5e5; color: #333; border: 1px solid transparent; user-select: none;
+    }
+    .flt-pill.active { background: #e6f8ee; color: #06ad56; border-color: #9be5bc; font-weight: 600; }
+    .date-range-row { display: flex; gap: 4px; margin-top: 5px; align-items: center; }
+    .date-range-row input { flex: 1; min-width: 0; padding: 3px 5px; font-size: 11px; }
+    .flt-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .flt-grid2 select { width: 100%; padding: 4px 5px; font-size: 11.5px; }
+
+    /* 会话列表（一个项目一行） */
+    .wx-conv-list { flex: 1; overflow-y: auto; }
+    .wx-conv-row {
+      display: flex; gap: 10px; padding: 11px 12px; cursor: pointer;
+      border-bottom: 1px solid #efefef; align-items: center; transition: background .1s;
+    }
+    .wx-conv-row:hover { background: var(--wx-list-hover); }
+    .wx-conv-row.selected { background: var(--wx-list-active); }
+    .wx-conv-av {
+      width: 42px; height: 42px; border-radius: 6px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      color: #fff; font-weight: 700; font-size: 15px; position: relative;
+    }
+    .wx-conv-cnt {
+      position: absolute; top: -4px; right: -4px; min-width: 17px; height: 17px;
+      padding: 0 4px; border-radius: 999px; background: #fa5151; color: #fff;
+      font-size: 10px; line-height: 17px; text-align: center; font-weight: 600;
+      border: 1.5px solid var(--wx-side-bg);
+    }
+    .wx-conv-cnt.all { background: var(--wx-green); }
+    .wx-conv-body { flex: 1; min-width: 0; }
+    .wx-conv-top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+    .wx-conv-name {
+      font-size: 14px; font-weight: 500; color: var(--wx-text);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .wx-conv-time { font-size: 11px; color: #a5a5a5; flex-shrink: 0; }
+    .wx-conv-preview {
+      font-size: 12px; color: var(--wx-muted); margin-top: 3px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .wx-side-footer {
+      padding: 8px 12px; font-size: 11.5px; color: var(--wx-muted);
+      border-top: 1px solid var(--wx-border); background: #f0f0f0;
+      display: flex; justify-content: space-between;
+    }
+
+    /* 右栏主窗口 */
+    .wx-main-col {
+      flex: 1; display: flex; flex-direction: column; height: 100%; min-width: 0;
+      background: var(--wx-main-bg);
+    }
+    .wx-topbar {
+      height: 54px; flex-shrink: 0; padding: 0 20px;
+      border-bottom: 1px solid var(--wx-border); background: #f5f5f5;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .wx-topbar-left { min-width: 0; }
+    .wx-topbar-title { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .wx-topbar-sub { font-size: 11.5px; color: var(--wx-muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .wx-topbar-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+
+    /* 聊天消息区 */
+    .wx-chat-scroll { flex: 1; overflow-y: auto; padding: 16px 22px 24px; }
+    .wx-time-divider { text-align: center; margin: 10px 0; }
+    .wx-time-divider span {
+      display: inline-block; font-size: 11px; color: #fff; background: #dadada;
+      padding: 2px 8px; border-radius: 4px;
+    }
+    .wx-msg-row { display: flex; gap: 10px; margin-bottom: 15px; align-items: flex-start; }
+    .wx-msg-row.user { flex-direction: row-reverse; }
+    .wx-msg-av {
+      width: 36px; height: 36px; border-radius: 6px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 13px; font-weight: 700; color: #fff;
+    }
+    .wx-bubble {
+      max-width: 78%; background: #fff; border-radius: 6px; padding: 12px 14px;
+      box-shadow: 0 1px 2px rgba(0,0,0,.04); line-height: 1.6;
+    }
+    .wx-msg-row.user .wx-bubble { background: var(--wx-bubble-green); }
+    .wx-card-head {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px;
+    }
+    .wx-card-title { font-size: 14.5px; font-weight: 600; }
+    .wx-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 7px; }
+    .wx-chip { font-size: 11.5px; padding: 2px 7px; border-radius: 4px; background: #f4f4f5; color: #444; }
+    .wx-chip.app { background: #eef4ff; color: #1d4ed8; font-weight: 500; }
+    .wx-chip.sender { background: #fff0f6; color: #c41d7f; font-weight: 500; }
+    .wx-chip.high { background: #fff1f0; color: #cf1322; font-weight: 600; }
+    .wx-chip.medium { background: #fffbe6; color: #b45309; }
+    .wx-chip.noise { background: #f3f4f6; color: #6b7280; }
+    .wx-bubble ul { margin: 5px 0 0; padding-left: 18px; font-size: 13px; }
+    .wx-bubble li { margin-bottom: 3px; }
+    .wx-ent-wrap { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+    .wx-ent { font-size: 11.5px; background: #f6f6f6; padding: 2px 7px; border-radius: 4px; color: #333; }
+    .wx-bubble-foot {
+      margin-top: 8px; padding-top: 7px; border-top: 1px dashed #ececec;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--wx-muted);
+    }
+    .wx-raw-box {
+      margin-top: 8px; background: #fafafa; border: 1px solid #ececec; border-radius: 5px;
+      padding: 8px 10px; white-space: pre-wrap; word-break: break-word;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #333;
+    }
+    .wx-chat-reply { white-space: pre-wrap; word-break: break-word; font-size: 13.5px; }
+
+    /* 底部输入区 */
+    .wx-composer {
+      flex-shrink: 0; border-top: 1px solid var(--wx-border); background: #f5f5f5;
+      padding: 8px 16px 12px;
+    }
+    .wx-quick-prompts { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+    .wx-qp {
+      font-size: 12px; padding: 3px 9px; border-radius: 999px;
+      background: #fff; color: #444; border: 1px solid #e0e0e0; cursor: pointer;
+    }
+    .wx-qp:hover { border-color: var(--wx-green); color: var(--wx-green); }
+    .wx-input-area { display: flex; gap: 10px; align-items: flex-end; }
+    .wx-input-area textarea {
+      flex: 1; min-height: 44px; max-height: 120px; resize: none;
+      background: #fff; border: 1px solid #e2e2e2; border-radius: 6px;
+      padding: 9px 12px; font-size: 13.5px; line-height: 1.45;
+    }
+
+    /* 其他视图 */
+    .wx-scroll-pane { flex: 1; overflow-y: auto; padding: 18px 22px 36px; }
+    .wx-raw-card {
+      background: #fff; border: 1px solid var(--wx-border); border-radius: 8px;
+      padding: 14px 16px; margin-bottom: 12px; max-width: 920px;
+    }
+    .wx-panel-card {
+      background: #fff; border: 1px solid var(--wx-border); border-radius: 8px;
+      padding: 18px 20px; max-width: 860px; margin-bottom: 14px;
+    }
+    .wx-md-pre {
+      background: #fafafa; border: 1px solid #ececec; border-radius: 6px;
+      padding: 14px; white-space: pre-wrap; word-break: break-word;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.6;
+    }
+    .wx-form-row { margin-bottom: 12px; }
+    .wx-form-row label { display: block; font-size: 12.5px; color: #555; margin-bottom: 5px; font-weight: 500; }
+    .wx-form-row textarea { width: 100%; min-height: 110px; resize: vertical; }
+
+    .wx-modal-mask {
+      position: fixed; inset: 0; background: rgba(0,0,0,.38);
+      display: flex; align-items: center; justify-content: center; z-index: 100; padding: 16px;
+    }
+    .wx-modal {
+      width: 360px; max-width: 94vw; background: #fff; border-radius: 10px;
+      padding: 22px 24px; box-shadow: 0 12px 32px rgba(0,0,0,.16);
+    }
+    .wx-modal h3 { margin: 0 0 6px; font-size: 16px; }
+    .wx-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  </style>
+</head>
+<body>
+  <!-- 登录页 -->
+  <div id="loginView" class="hidden">
+    <div class="wx-login-card">
+      <div class="wx-logo">V</div>
+      <h2>关键信息库</h2>
+      <p class="wx-login-sub">scrypt 单向不可逆加密 · 严格只读归档</p>
+      <div class="wx-field">
+        <input id="userInput" type="text" autocomplete="username" placeholder="账号" onkeydown="if(event.key==='Enter')$('passInput').focus()" />
+      </div>
+      <div class="wx-field">
+        <input id="passInput" type="password" autocomplete="current-password" placeholder="密码" onkeydown="if(event.key==='Enter')doLogin()" />
+      </div>
+      <label class="wx-remember">
+        <input id="rememberChk" type="checkbox" checked /> 记住密码并自动登录
+      </label>
+      <button class="wx-login-btn" onclick="doLogin()">登录</button>
+      <div id="loginMsg" class="wx-msg err"></div>
+    </div>
+  </div>
+
+  <!-- 主界面 -->
+  <div id="appView" class="hidden">
+    <!-- 左栏 -->
+    <aside class="wx-rail">
+      <div class="wx-avatar" id="userAvatar" title="已登录账号">V</div>
+      <div class="rail-nav">
+        <button class="rail-btn active" data-view="chat" title="按项目对话（AI 信息管家）" onclick="switchView('chat')">
+          <svg viewBox="0 0 24 24"><path d="M12 3C6.5 3 2 6.6 2 11c0 2.5 1.4 4.7 3.6 6.2L4.5 21l4.1-1.9c1.1.3 2.2.5 3.4.5 5.5 0 10-3.6 10-8.6S17.5 3 12 3z"/></svg>
+          <span class="rail-badge hidden" id="todayBadge">0</span>
+        </button>
+        <button class="rail-btn" data-view="raw" title="完整未整理原始记录" onclick="switchView('raw')">
+          <svg viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
+        </button>
+        <button class="rail-btn" data-view="digest" title="每日汇总 Markdown" onclick="switchView('digest')">
+          <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-2 14H7v-2h10v2zm0-4H7v-2h10v2zm0-4H7V7h10v2z"/></svg>
+        </button>
+        <button class="rail-btn" data-view="manual" title="手动录入 / 截图提取" onclick="switchView('manual')">
+          <svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+        </button>
+      </div>
+      <div class="rail-bottom">
+        <button class="rail-btn" title="刷新数据" onclick="refreshAll()">
+          <svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+        </button>
+        <button class="rail-btn" title="修改密码" onclick="openPwdModal()">
+          <svg viewBox="0 0 24 24"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></svg>
+        </button>
+        <button class="rail-btn" title="退出登录" onclick="doLogout()">
+          <svg viewBox="0 0 24 24"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 中栏：微信会话列表（一个项目/软件一个对话）+ 顶部筛选 -->
+    <section class="wx-conv-col" id="convCol">
+      <div class="wx-side-head">
+        <div class="wx-search-row">
+          <input id="qInput" class="wx-search-input" placeholder="搜索项目、发件人、关键词..." onkeydown="if(event.key==='Enter')loadItems()" />
+          <button id="fltToggleBtn" class="wx-filter-toggle open" onclick="toggleFilterPanel()">筛选</button>
+        </div>
+      </div>
+
+      <div id="filterPanel" class="wx-filter-panel">
+        <div class="flt-row">
+          <div class="flt-lbl">时间范围</div>
+          <div class="flt-pills" id="timePills">
+            <span class="flt-pill active" data-days="all" onclick="setTimePreset('all')">全部</span>
+            <span class="flt-pill" data-days="0" onclick="setTimePreset('0')">今天</span>
+            <span class="flt-pill" data-days="2" onclick="setTimePreset('2')">3天</span>
+            <span class="flt-pill" data-days="6" onclick="setTimePreset('6')">7天</span>
+            <span class="flt-pill" data-days="29" onclick="setTimePreset('29')">30天</span>
+          </div>
+          <div class="date-range-row">
+            <input id="dateFrom" type="date" onchange="onCustomDate()" />
+            <span style="color:#999">~</span>
+            <input id="dateTo" type="date" onchange="onCustomDate()" />
+          </div>
+        </div>
+        <div class="flt-row">
+          <div class="flt-lbl">内容分类</div>
+          <div class="flt-pills" id="catPills">
+            <span class="flt-pill active" data-cat="" onclick="setCat('')">全部</span>
+            <span class="flt-pill" data-cat="schedule" onclick="setCat('schedule')">日程</span>
+            <span class="flt-pill" data-cat="todo" onclick="setCat('todo')">待办</span>
+            <span class="flt-pill" data-cat="finance" onclick="setCat('finance')">财务</span>
+            <span class="flt-pill" data-cat="order" onclick="setCat('order')">订单</span>
+            <span class="flt-pill" data-cat="note" onclick="setCat('note')">备忘</span>
+            <span class="flt-pill" data-cat="contact" onclick="setCat('contact')">联系</span>
+            <span class="flt-pill" data-cat="other" onclick="setCat('other')">其他</span>
+          </div>
+        </div>
+        <div class="flt-row">
+          <div class="flt-lbl">阅读状态</div>
+          <div class="flt-pills" id="readPills">
+            <span class="flt-pill active" data-rd="" onclick="setReadFilter('')">全部</span>
+            <span class="flt-pill" data-rd="unread" onclick="setReadFilter('unread')">仅未读</span>
+            <span class="flt-pill" data-rd="read" onclick="setReadFilter('read')">已读</span>
+          </div>
+        </div>
+        <div class="flt-row flt-grid2">
+          <select id="srcFilter" onchange="loadItems()">
+            <option value="">全部渠道</option>
+            <option value="notification">iPhone 通知</option>
+            <option value="mac_notification">Mac 通知</option>
+            <option value="message">信息/短信</option>
+            <option value="email">邮件</option>
+            <option value="note">备忘录</option>
+            <option value="screenshot">截图/图片</option>
+          </select>
+          <select id="impFilter" onchange="loadItems()">
+            <option value="">全部重要度</option>
+            <option value="high">高优先</option>
+            <option value="medium">中</option>
+            <option value="low">低</option>
+          </select>
+        </div>
+        <div class="flt-row" style="display:flex;justify-content:space-between;align-items:center">
+          <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#555">
+            <input id="noiseFilter" type="checkbox" onchange="loadItems()" /> 包含验证码/广告
+          </label>
+          <button class="ghost" style="padding:2px 7px;font-size:11px" onclick="resetFilters()">重置</button>
+        </div>
+      </div>
+
+      <div class="wx-conv-list" id="convList"></div>
+
+      <div class="wx-side-footer">
+        <span id="footerUser">账号: -</span>
+        <span id="statMini">0 个项目 · 0 条</span>
+      </div>
+    </section>
+
+    <!-- 右栏 -->
+    <main class="wx-main-col">
+      <!-- 视图 1: 当前选中项目的 AI 对话界面 -->
+      <div id="view-chat" style="display:flex;flex-direction:column;height:100%">
+        <div class="wx-topbar">
+          <div class="wx-topbar-left">
+            <div class="wx-topbar-title" id="chatTopTitle">全部汇总</div>
+            <div class="wx-topbar-sub" id="chatScopeDesc">正在加载...</div>
+          </div>
+          <div class="wx-topbar-actions">
+            <button class="ghost" style="padding:5px 10px;font-size:12px" onclick="markCurrentGroupRead()">本会话全部已读</button>
+            <button class="ghost" style="padding:5px 10px;font-size:12px" onclick="switchView('raw')">查看未整理原文</button>
+            <button class="ghost" style="padding:5px 10px;font-size:12px" onclick="clearDialog()">清空本会话提问</button>
+          </div>
+        </div>
+
+        <div class="wx-chat-scroll" id="chatStream"></div>
+
+        <div class="wx-composer">
+          <div class="wx-quick-prompts">
+            <span class="wx-qp" onclick="askQuick('请总结本会话里的全部核心内容和重点事项')">📋 总结本会话重点</span>
+            <span class="wx-qp" onclick="askQuick('提取本会话里所有需要我跟进的待办和日程')">🗓️ 提取待办与日程</span>
+            <span class="wx-qp" onclick="askQuick('梳理本会话涉及的所有金额、单号、地点和时间')">🔎 提取关键实体</span>
+          </div>
+          <div class="wx-input-area">
+            <textarea id="chatInput" placeholder="针对当前对话项目向 AI 提要求... Enter 发送，Shift+Enter 换行" onkeydown="onChatKey(event)"></textarea>
+            <button id="sendChatBtn" style="height:44px;padding:0 18px" onclick="sendChat()">发送</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 视图 2: 完整未整理原始记录 -->
+      <div id="view-raw" class="hidden" style="display:flex;flex-direction:column;height:100%">
+        <div class="wx-topbar">
+          <div class="wx-topbar-left">
+            <div class="wx-topbar-title" id="rawTopTitle">完整未整理原始记录</div>
+            <div class="wx-topbar-sub" id="rawScopeDesc">按时间倒序展示原始正文</div>
+          </div>
+          <div class="wx-topbar-actions">
+            <button class="ghost" style="padding:5px 10px;font-size:12px" onclick="switchView('chat')">返回对话界面</button>
+          </div>
+        </div>
+        <div class="wx-scroll-pane" id="rawListPane"></div>
+      </div>
+
+      <!-- 视图 3: 每日汇总 Markdown -->
+      <div id="view-digest" class="hidden" style="display:flex;flex-direction:column;height:100%">
+        <div class="wx-topbar">
+          <div class="wx-topbar-title">每日关键信息汇总 (Markdown)</div>
+          <div class="wx-topbar-actions">
+            <input id="digestDate" type="date" style="padding:4px 8px;font-size:12.5px" onchange="loadDigest()" />
+            <button style="padding:5px 12px;font-size:12.5px" onclick="loadDigest()">刷新</button>
+            <button class="ghost" style="padding:5px 12px;font-size:12.5px" onclick="copyText($('digestPre').textContent)">复制</button>
+          </div>
+        </div>
+        <div class="wx-scroll-pane">
+          <div class="wx-panel-card">
+            <pre id="digestPre" class="wx-md-pre">加载中...</pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- 视图 4: 手动录入 / 截图提取 -->
+      <div id="view-manual" class="hidden" style="display:flex;flex-direction:column;height:100%">
+        <div class="wx-topbar">
+          <div class="wx-topbar-title">手动录入 / 截图提取</div>
+        </div>
+        <div class="wx-scroll-pane">
+          <div class="wx-panel-card">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:12px">
+              <div class="wx-form-row" style="margin:0">
+                <label>来源渠道</label>
+                <select id="mSource" style="width:100%">
+                  <option value="notification">iPhone 通知</option>
+                  <option value="mac_notification">Mac 通知</option>
+                  <option value="message">信息/短信</option>
+                  <option value="note">备忘录</option>
+                  <option value="screenshot">截图/图片</option>
+                </select>
+              </div>
+              <div class="wx-form-row" style="margin:0">
+                <label>项目 / 来源软件（可选）</label>
+                <input id="mApp" placeholder="如：高德地图 / 微信 / 招商银行" style="width:100%" />
+              </div>
+              <div class="wx-form-row" style="margin:0">
+                <label>发件人（可选）</label>
+                <input id="mSender" placeholder="如：张经理 / 菜鸟驿站" style="width:100%" />
+              </div>
+            </div>
+            <div class="wx-form-row">
+              <label>正文内容</label>
+              <textarea id="mContent" placeholder="粘贴需要提取关键信息的文本..."></textarea>
+            </div>
+            <div class="wx-form-row">
+              <label>或上传截图（支持 deepseek-flash 多模态识图）</label>
+              <input id="mImage" type="file" accept="image/*" />
+            </div>
+            <button id="mSubmitBtn" onclick="submitManual()">立即提取并归档</button>
+            <div id="mMsg" class="wx-msg"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 修改密码弹窗 -->
+  <div id="pwdModal" class="wx-modal-mask hidden" onclick="if(event.target===this)closePwdModal()">
+    <div class="wx-modal">
+      <h3>修改密码</h3>
+      <p style="font-size:12px;color:var(--wx-muted);margin:0 0 14px">采用 scrypt + 随机盐不可逆加密，允许新旧密码相同。</p>
+      <div class="wx-form-row">
+        <label>当前密码</label>
+        <input id="curPwd" type="password" placeholder="请输入当前密码" style="width:100%" />
+      </div>
+      <div class="wx-form-row">
+        <label>新密码</label>
+        <input id="newPwd" type="password" placeholder="请输入新密码" style="width:100%" />
+      </div>
+      <div class="wx-form-row">
+        <label>确认新密码</label>
+        <input id="newPwd2" type="password" placeholder="再次输入新密码" style="width:100%" onkeydown="if(event.key==='Enter')submitChangePwd()" />
+      </div>
+      <div id="pwdMsg" class="wx-msg"></div>
+      <div class="wx-modal-actions">
+        <button class="ghost" onclick="closePwdModal()">取消</button>
+        <button onclick="submitChangePwd()">确认修改</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+const $ = id => document.getElementById(id);
+const CRED_KEY = 'vault_saved_creds_v1';
+const ALL_GROUP = '__ALL__';
+
+let allFilteredItems = [];
+let groups = []; // [{key, name, items, latestTime, preview, color}]
+let selectedGroupKey = ALL_GROUP;
+let dialogByGroup = {}; // { [groupKey]: [{role, content}] }
+let currentView = 'chat';
+let fltState = { category: '', read_status: '', date_from: '', date_to: '' };
+let lastStatsSig = '';
+let pollTimer = null;
+let loggedUser = '';
+
+const AV_COLORS = ['#07c160', '#2b7fff', '#fa9d3b', '#7c5cff', '#14b8a6', '#ec4899', '#0ea5e9', '#64748b'];
+
+function colorFor(name) {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return AV_COLORS[h % AV_COLORS.length];
+}
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+function fmtDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function shortTime(ts) {
+  if (!ts) return '';
+  const today = fmtDate(new Date());
+  if (ts.startsWith(today)) return ts.slice(11, 16);
+  return ts.slice(5, 16);
+}
+
+function groupNameForItem(it) {
+  const app = (it.app_name || '').trim();
+  const proj = (it.project_name || '').trim();
+  if (proj) return app ? `${app} · ${proj}` : proj;
+  if (app) return app;
+  const sender = (it.sender || '').trim();
+  if (sender) return sender;
+  return it.source_label || '其他项目';
+}
+
+function getSavedCreds() {
+  try {
+    const obj = JSON.parse(localStorage.getItem(CRED_KEY) || 'null');
+    if (obj && obj.u && obj.p) return obj;
+  } catch {}
+  return null;
+}
+function saveCreds(u, p) { try { localStorage.setItem(CRED_KEY, JSON.stringify({ u, p })); } catch {} }
+function clearCreds() { try { localStorage.removeItem(CRED_KEY); } catch {} }
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { credentials: 'same-origin', ...opts });
+  if (res.status === 401) { showLogin(); throw new Error('请重新登录'); }
+  return res;
+}
+
+function showLogin() {
+  $('appView').classList.add('hidden');
+  $('loginView').classList.remove('hidden');
+  const saved = getSavedCreds();
+  if (saved) {
+    $('userInput').value = saved.u;
+    $('passInput').value = saved.p;
+    $('rememberChk').checked = true;
+  }
+}
+
+function showApp() {
+  $('loginView').classList.add('hidden');
+  $('appView').classList.remove('hidden');
+}
+
+async function doLogin(silentCreds = null) {
+  $('loginMsg').textContent = '';
+  const username = silentCreds ? silentCreds.u : $('userInput').value.trim();
+  const password = silentCreds ? silentCreds.p : $('passInput').value;
+  if (!username || !password) {
+    if (!silentCreds) $('loginMsg').textContent = '请输入账号和密码';
+    return false;
+  }
+  const res = await fetch('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ username, password })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (!silentCreds) $('loginMsg').textContent = data.detail || '账号或密码错误';
+    return false;
+  }
+  if (!silentCreds) {
+    if ($('rememberChk').checked) saveCreds(username, password);
+    else clearCreds();
+  }
+  await boot(false);
+  return true;
+}
+
+async function doLogout() {
+  clearCreds();
+  await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  $('passInput').value = '';
+  dialogByGroup = {};
+  showLogin();
+}
+
+function toggleFilterPanel() {
+  const p = $('filterPanel');
+  p.classList.toggle('hidden');
+  $('fltToggleBtn').classList.toggle('open', !p.classList.contains('hidden'));
+}
+
+function switchView(name) {
+  currentView = name;
+  document.querySelectorAll('.rail-btn[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+  ['chat', 'raw', 'digest', 'manual'].forEach(v => $('view-' + v).classList.toggle('hidden', v !== name));
+  $('convCol').classList.toggle('hidden', name === 'digest' || name === 'manual');
+  if (name === 'digest') loadDigest();
+  if (name === 'raw') renderRawList();
+}
+
+function setTimePreset(days) {
+  document.querySelectorAll('#timePills .flt-pill').forEach(el => el.classList.toggle('active', el.dataset.days === days));
+  if (days === 'all') {
+    fltState.date_from = ''; fltState.date_to = '';
+    $('dateFrom').value = ''; $('dateTo').value = '';
+  } else {
+    const end = new Date();
+    const start = new Date();
+    start.setDate(end.getDate() - Number(days));
+    fltState.date_from = fmtDate(start);
+    fltState.date_to = fmtDate(end);
+    $('dateFrom').value = fltState.date_from;
+    $('dateTo').value = fltState.date_to;
+  }
+  loadItems();
+}
+
+function onCustomDate() {
+  document.querySelectorAll('#timePills .flt-pill').forEach(el => el.classList.remove('active'));
+  fltState.date_from = $('dateFrom').value;
+  fltState.date_to = $('dateTo').value;
+  loadItems();
+}
+
+function setReadFilter(rd) {
+  fltState.read_status = rd;
+  document.querySelectorAll('#readPills .flt-pill').forEach(el => el.classList.toggle('active', el.dataset.rd === rd));
+  loadItems();
+}
+
+function setCat(cat) {
+  fltState.category = cat;
+  document.querySelectorAll('#catPills .flt-pill').forEach(el => el.classList.toggle('active', el.dataset.cat === cat));
+  loadItems();
+}
+
+function resetFilters() {
+  $('qInput').value = '';
+  $('srcFilter').value = '';
+  $('impFilter').value = '';
+  $('noiseFilter').checked = false;
+  setCat('');
+  fltState.read_status = '';
+  document.querySelectorAll('#readPills .flt-pill').forEach(el => el.classList.toggle('active', el.dataset.rd === ''));
+  setTimePreset('all');
+}
+
+function currentFilters() {
+  return {
+    q: $('qInput').value.trim(),
+    category: fltState.category,
+    source: $('srcFilter').value,
+    importance: $('impFilter').value,
+    date_from: fltState.date_from,
+    date_to: fltState.date_to,
+    read_status: fltState.read_status,
+    include_noise: $('noiseFilter').checked
+  };
+}
+
+function buildGroups() {
+  const map = new Map();
+  for (const it of allFilteredItems) {
+    const gname = groupNameForItem(it);
+    if (!map.has(gname)) {
+      map.set(gname, {
+        key: gname,
+        name: gname,
+        items: [],
+        unreadCount: 0,
+        latestTime: it.created_at || '',
+        preview: it.title || it.summary || '',
+        color: colorFor(gname)
+      });
+    }
+    const g = map.get(gname);
+    g.items.push(it);
+    if (!it.is_read) g.unreadCount += 1;
+    if ((it.created_at || '') > g.latestTime) {
+      g.latestTime = it.created_at || '';
+      g.preview = it.title || it.summary || '';
+    }
+  }
+  groups = Array.from(map.values()).sort((a, b) => (b.latestTime > a.latestTime ? 1 : -1));
+  if (selectedGroupKey !== ALL_GROUP && !map.has(selectedGroupKey)) {
+    selectedGroupKey = groups.length ? groups[0].key : ALL_GROUP;
+  }
+}
+
+function activeGroupItems() {
+  if (selectedGroupKey === ALL_GROUP) return allFilteredItems;
+  const g = groups.find(x => x.key === selectedGroupKey);
+  return g ? g.items : [];
+}
+
+function activeGroupTitle() {
+  if (selectedGroupKey === ALL_GROUP) return '全部汇总（AI 信息管家）';
+  return selectedGroupKey;
+}
+
+function renderConvList() {
+  const box = $('convList');
+  const latestAll = allFilteredItems[0];
+  const totalUnread = allFilteredItems.filter(x => !x.is_read).length;
+  const rows = [
+    `
+    <div class="wx-conv-row ${selectedGroupKey === ALL_GROUP ? 'selected' : ''}" onclick="selectGroup('${ALL_GROUP}')">
+      <div class="wx-conv-av" style="background:var(--wx-green)">
+        全
+        ${totalUnread ? `<span class="wx-conv-cnt">${totalUnread > 99 ? '99+' : totalUnread}</span>` : ''}
+      </div>
+      <div class="wx-conv-body">
+        <div class="wx-conv-top">
+          <div class="wx-conv-name">全部汇总</div>
+          <div class="wx-conv-time">${latestAll ? esc(shortTime(latestAll.created_at)) : ''}</div>
+        </div>
+        <div class="wx-conv-preview">${latestAll ? esc(latestAll.title) : '汇总所有项目的关键信息'}</div>
+      </div>
+    </div>
+    `
+  ];
+
+  for (const g of groups) {
+    const ch = Array.from(g.name)[0] || '项';
+    rows.push(`
+      <div class="wx-conv-row ${selectedGroupKey === g.key ? 'selected' : ''}" onclick="selectGroup('${esc(g.key)}')">
+        <div class="wx-conv-av" style="background:${g.color}">
+          ${esc(ch)}
+          ${g.unreadCount > 0 ? `<span class="wx-conv-cnt">${g.unreadCount > 99 ? '99+' : g.unreadCount}</span>` : ''}
+        </div>
+        <div class="wx-conv-body">
+          <div class="wx-conv-top">
+            <div class="wx-conv-name">${esc(g.name)} <span style="font-size:11px;color:#aaa;font-weight:400">(${g.items.length})</span></div>
+            <div class="wx-conv-time">${esc(shortTime(g.latestTime))}</div>
+          </div>
+          <div class="wx-conv-preview">${esc(g.preview)}</div>
+        </div>
+      </div>
+    `);
+  }
+
+  box.innerHTML = rows.join('');
+  $('statMini').textContent = `${groups.length} 个项目 · ${allFilteredItems.length} 条`;
+}
+
+async function selectGroup(key) {
+  selectedGroupKey = key;
+  renderConvList();
+  renderChatStream();
+  if (currentView === 'raw') renderRawList();
+  if (key !== ALL_GROUP) {
+    const unreadIds = activeGroupItems().filter(x => !x.is_read).map(x => x.id);
+    if (unreadIds.length) {
+      await setItemsReadState(unreadIds, true);
+    }
+  }
+}
+
+async function setItemsReadState(itemIds, isRead) {
+  if (!itemIds.length) return;
+  await api('/api/items/mark-read', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ item_ids: itemIds, is_read: isRead })
+  });
+  const idSet = new Set(itemIds);
+  for (const it of allFilteredItems) {
+    if (idSet.has(it.id)) it.is_read = isRead;
+  }
+  buildGroups();
+  renderConvList();
+  renderChatStream();
+  if (currentView === 'raw') renderRawList();
+  await loadStats();
+}
+
+async function markCurrentGroupRead() {
+  if (selectedGroupKey === ALL_GROUP && !currentFilters().q && !currentFilters().category && !currentFilters().date_from && !currentFilters().date_to) {
+    await api('/api/items/mark-read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ all: true, is_read: true })
+    });
+    await refreshAll();
+    return;
+  }
+  const unreadIds = activeGroupItems().filter(x => !x.is_read).map(x => x.id);
+  if (unreadIds.length) await setItemsReadState(unreadIds, true);
+}
+
+async function loadStats() {
+  const res = await api('/api/stats');
+  const st = await res.json();
+  const unread = Number(st.unread_useful || 0);
+  const badge = $('todayBadge');
+  if (unread > 0) {
+    badge.textContent = unread > 99 ? '99+' : unread;
+    badge.classList.remove('hidden');
+  } else {
+    badge.classList.add('hidden');
+  }
+  if (!$('digestDate').value) $('digestDate').value = st.today;
+  lastStatsSig = `${st.total_useful}|${st.total_noise}|${unread}`;
+}
+
+async function loadItems() {
+  const f = currentFilters();
+  const params = new URLSearchParams();
+  if (f.q) params.set('q', f.q);
+  if (f.category) params.set('category', f.category);
+  if (f.source) params.set('source', f.source);
+  if (f.importance) params.set('importance', f.importance);
+  if (f.date_from) params.set('date_from', f.date_from);
+  if (f.date_to) params.set('date_to', f.date_to);
+  if (f.read_status) params.set('read_status', f.read_status);
+  if (f.include_noise) params.set('include_noise', 'true');
+  params.set('limit', '150');
+
+  const res = await api('/api/items?' + params.toString());
+  const data = await res.json();
+  allFilteredItems = data.items || [];
+  buildGroups();
+  renderConvList();
+  renderChatStream();
+  if (currentView === 'raw') renderRawList();
+}
+
+function renderItemBubble(it) {
+  const entDefs = [
+    ['dates', '时间'], ['amounts', '金额'], ['people', '人物/机构'],
+    ['locations', '地点'], ['codes', '单号/编码'], ['links', '链接']
+  ];
+  const ent = it.entities || {};
+  const entHtml = entDefs
+    .filter(([k]) => Array.isArray(ent[k]) && ent[k].length)
+    .map(([k, lbl]) => {
+      const vals = k === 'links'
+        ? ent[k].map(u => `<a href="${esc(u)}" target="_blank" rel="noopener" style="color:var(--wx-blue)">${esc(u)}</a>`).join('、')
+        : ent[k].map(v => esc(v)).join('、');
+      return `<span class="wx-ent"><b>${lbl}：</b>${vals}</span>`;
+    }).join('');
+  const pts = (it.key_points || []).map(x => `<li>${esc(x)}</li>`).join('');
+  const acts = (it.action_items || []).map(x => `<li><b>[待办]</b> ${esc(x)}</li>`).join('');
+
+  return `
+    <div class="wx-time-divider"><span>${esc(it.created_at)}</span></div>
+    <div class="wx-msg-row">
+      <div class="wx-msg-av" style="background:var(--wx-green)">AI</div>
+      <div class="wx-bubble">
+        <div class="wx-card-head">
+          <div class="wx-card-title">${esc(it.title)}</div>
+          <button class="danger" onclick="delItem('${esc(it.id)}')">删除</button>
+        </div>
+        <div class="wx-chips">
+          ${it.app_name ? `<span class="wx-chip app">软件: ${esc(it.app_name)}</span>` : ''}
+          ${it.project_name ? `<span class="wx-chip" style="background:#f3e8ff;color:#7e22ce;font-weight:500">项目: ${esc(it.project_name)}</span>` : ''}
+          ${it.sender ? `<span class="wx-chip sender">发件人: ${esc(it.sender)}</span>` : ''}
+          <span class="wx-chip">渠道: ${esc(it.source_label)}</span>
+          <span class="wx-chip">分类: ${esc(it.category_label)}</span>
+          <span class="wx-chip ${esc(it.importance)}">重要度: ${esc(it.importance)}</span>
+          ${it.is_noise ? '<span class="wx-chip noise">噪音/验证码</span>' : ''}
+        </div>
+        <div>${esc(it.summary)}</div>
+        ${(pts || acts) ? `<ul>${pts}${acts}</ul>` : ''}
+        ${entHtml ? `<div class="wx-ent-wrap">${entHtml}</div>` : ''}
+        <div class="wx-bubble-foot">
+          <span>${!it.is_read ? '<b style="color:var(--wx-danger)">● 未读</b> · ' : '<span style="color:#aaa">已读</span> · '}${it.received_at ? '原时间: ' + esc(it.received_at) : 'AI 已整理'}</span>
+          <div style="display:flex;gap:6px">
+            <button class="ghost" style="padding:2px 8px;font-size:11.5px" onclick="setItemsReadState(['${esc(it.id)}'], ${!it.is_read})">${it.is_read ? '标为未读' : '标为已读'}</button>
+            <button class="ghost" style="padding:2px 8px;font-size:11.5px" onclick="toggleRaw('raw-${esc(it.id)}')">查看未整理原文</button>
+          </div>
+        </div>
+        <div id="raw-${esc(it.id)}" class="wx-raw-box hidden">${esc(it.raw_content || '（无原始文本）')}</div>
+      </div>
+    </div>
+  `;
+}
+
+function toggleRaw(id) { const el = $(id); if (el) el.classList.toggle('hidden'); }
+
+function renderChatStream() {
+  const items = activeGroupItems();
+  const title = activeGroupTitle();
+  $('chatTopTitle').textContent = title;
+  $('chatScopeDesc').textContent = `当前会话共 ${items.length} 条记录 · 下方提问仅针对本会话`;
+
+  const box = $('chatStream');
+  const chunks = [];
+  if (!items.length) {
+    chunks.push(`
+      <div class="wx-msg-row">
+        <div class="wx-msg-av" style="background:var(--wx-green)">AI</div>
+        <div class="wx-bubble">当前会话暂无符合筛选条件的记录。你可以调整左侧时间或分类筛选，或等待新通知自动同步进来。</div>
+      </div>
+    `);
+  } else {
+    const chrono = [...items].reverse();
+    for (const it of chrono) chunks.push(renderItemBubble(it));
+  }
+
+  const dialog = dialogByGroup[selectedGroupKey] || [];
+  for (const m of dialog) {
+    const isUser = m.role === 'user';
+    chunks.push(`
+      <div class="wx-msg-row ${isUser ? 'user' : ''}">
+        <div class="wx-msg-av" style="background:${isUser ? '#576b95' : 'var(--wx-green)'}">${isUser ? '我' : 'AI'}</div>
+        <div class="wx-bubble"><div class="wx-chat-reply">${esc(m.content)}</div></div>
+      </div>
+    `);
+  }
+  box.innerHTML = chunks.join('');
+  box.scrollTop = box.scrollHeight;
+}
+
+function renderRawList() {
+  const items = activeGroupItems();
+  $('rawTopTitle').textContent = `${activeGroupTitle()} · 完整未整理原始记录`;
+  $('rawScopeDesc').textContent = `共 ${items.length} 条原始记录`;
+  const pane = $('rawListPane');
+  if (!items.length) {
+    pane.innerHTML = '<div class="wx-panel-card" style="text-align:center;color:#999">当前会话暂无原始记录</div>';
+    return;
+  }
+  pane.innerHTML = items.map(it => `
+    <div class="wx-raw-card">
+      <div class="wx-card-head">
+        <div style="font-weight:600;font-size:14px">${esc(it.created_at)} · ${esc(it.source_label)}${it.app_name ? ' · ' + esc(it.app_name) : ''}${it.sender ? ' · ' + esc(it.sender) : ''}</div>
+        <button class="danger" onclick="delItem('${esc(it.id)}')">删除</button>
+      </div>
+      <div class="wx-chips">
+        <span class="wx-chip">ID: ${esc(it.id)}</span>
+        <span class="wx-chip">分类: ${esc(it.category_label)}</span>
+        <span class="wx-chip ${esc(it.importance)}">重要度: ${esc(it.importance)}</span>
+        ${it.is_noise ? '<span class="wx-chip noise">已标噪音</span>' : ''}
+        ${it.received_at ? `<span class="wx-chip">原时间: ${esc(it.received_at)}</span>` : ''}
+      </div>
+      <div class="wx-raw-box" style="margin-top:6px">${esc(it.raw_content || '（无原始文本）')}</div>
+    </div>
+  `).join('');
+}
+
+function onChatKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); }
+}
+
+function askQuick(text) { $('chatInput').value = text; sendChat(); }
+
+function clearDialog() {
+  dialogByGroup[selectedGroupKey] = [];
+  renderChatStream();
+}
+
+async function sendChat() {
+  const input = $('chatInput');
+  const text = input.value.trim();
+  if (!text) return;
+  const btn = $('sendChatBtn');
+  input.value = '';
+  btn.disabled = true;
+
+  const gk = selectedGroupKey;
+  if (!dialogByGroup[gk]) dialogByGroup[gk] = [];
+  dialogByGroup[gk].push({ role: 'user', content: text });
+  dialogByGroup[gk].push({ role: 'assistant', content: '正在根据当前会话记录整理回复...' });
+  renderChatStream();
+
+  try {
+    const items = activeGroupItems();
+    const history = dialogByGroup[gk].slice(0, -2);
+    const res = await api('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: text,
+        group_name: activeGroupTitle(),
+        item_ids: items.map(x => x.id),
+        filters: currentFilters(),
+        history
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || '对话失败');
+    dialogByGroup[gk][dialogByGroup[gk].length - 1] = { role: 'assistant', content: data.reply };
+  } catch (e) {
+    dialogByGroup[gk][dialogByGroup[gk].length - 1] = { role: 'assistant', content: '请求失败：' + e.message };
+  } finally {
+    btn.disabled = false;
+    if (selectedGroupKey === gk) renderChatStream();
+  }
+}
+
+async function delItem(id) {
+  if (!confirm('确认从服务器删除这条记录？')) return;
+  await api('/api/items/' + encodeURIComponent(id), { method: 'DELETE' });
+  await refreshAll();
+}
+
+async function loadDigest() {
+  const d = $('digestDate').value;
+  const res = await api('/api/digest' + (d ? '?date=' + encodeURIComponent(d) : ''));
+  $('digestPre').textContent = await res.text();
+}
+
+async function submitManual() {
+  const btn = $('mSubmitBtn');
+  const msg = $('mMsg');
+  const content = $('mContent').value.trim();
+  const file = $('mImage').files[0];
+  if (!content && !file) { msg.className = 'wx-msg err'; msg.textContent = '请输入文本或选择截图'; return; }
+  btn.disabled = true;
+  msg.className = 'wx-msg';
+  msg.textContent = '正在调用 deepseek-flash 提取...';
+  try {
+    let res;
+    if (file) {
+      const fd = new FormData();
+      fd.append('source', $('mSource').value);
+      fd.append('app', $('mApp').value.trim());
+      fd.append('sender', $('mSender').value.trim());
+      fd.append('content', content);
+      fd.append('image', file);
+      res = await api('/api/ingest', { method: 'POST', body: fd });
+    } else {
+      res = await api('/api/ingest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source: $('mSource').value,
+          app: $('mApp').value.trim(),
+          sender: $('mSender').value.trim(),
+          content
+        })
+      });
+    }
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || '提取失败');
+    msg.className = 'wx-msg ok';
+    msg.textContent = data.status === 'duplicate'
+      ? `已存在相同记录（已去重）：${data.item.title}`
+      : `提取完成：${data.item.title}`;
+    $('mContent').value = '';
+    $('mImage').value = '';
+    await refreshAll();
+  } catch (e) {
+    msg.className = 'wx-msg err';
+    msg.textContent = '失败：' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function openPwdModal() {
+  $('curPwd').value = ''; $('newPwd').value = ''; $('newPwd2').value = ''; $('pwdMsg').textContent = '';
+  $('pwdModal').classList.remove('hidden');
+}
+function closePwdModal() { $('pwdModal').classList.add('hidden'); }
+
+async function submitChangePwd() {
+  const cur = $('curPwd').value, np = $('newPwd').value, np2 = $('newPwd2').value, msg = $('pwdMsg');
+  if (!cur || !np) { msg.className = 'wx-msg err'; msg.textContent = '请填写当前密码和新密码'; return; }
+  if (np !== np2) { msg.className = 'wx-msg err'; msg.textContent = '两次输入的新密码不一致'; return; }
+  const res = await api('/api/auth/change-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ current_password: cur, new_password: np })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { msg.className = 'wx-msg err'; msg.textContent = data.detail || '修改失败'; return; }
+  if (getSavedCreds() && loggedUser) saveCreds(loggedUser, np);
+  msg.className = 'wx-msg ok';
+  msg.textContent = '密码修改成功（已重新加密保存）';
+  setTimeout(closePwdModal, 900);
+}
+
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); alert('已复制到剪贴板'); } catch { alert('请手动复制'); }
+}
+
+async function refreshAll() { await Promise.all([loadStats(), loadItems()]); }
+
+async function boot(allowAutoLogin = true) {
+  try {
+    const res = await fetch('/api/auth/check', { credentials: 'same-origin' });
+    if (!res.ok) {
+      if (allowAutoLogin) {
+        const saved = getSavedCreds();
+        if (saved && await doLogin(saved)) return;
+      }
+      showLogin();
+      return;
+    }
+    const info = await res.json();
+    loggedUser = info.username || '';
+    $('userAvatar').textContent = loggedUser ? loggedUser.slice(-2) : 'V';
+    $('userAvatar').title = '当前账号: ' + loggedUser;
+    $('footerUser').textContent = '账号: ' + loggedUser;
+    showApp();
+    await refreshAll();
+    if (!pollTimer) {
+      pollTimer = setInterval(async () => {
+        try {
+          if ($('appView').classList.contains('hidden')) return;
+          const r = await fetch('/api/stats', { credentials: 'same-origin' });
+          if (!r.ok) return;
+          const st = await r.json();
+          const sig = `${st.total_useful}|${st.total_noise}|${st.unread_useful || 0}`;
+          if (sig !== lastStatsSig) await refreshAll();
+        } catch {}
+      }, 15000);
+    }
+  } catch {
+    showLogin();
+  }
+}
+boot(true);
+</script>
+</body>
+</html>

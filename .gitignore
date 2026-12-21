@@ -1,0 +1,26 @@
+# Secrets & environment
+.env
+*.env
+!*.env.example
+
+# Runtime data & local databases
+data/
+server/data/
+*.db
+*.db-shm
+*.db-wal
+auth.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# macOS & build artifacts
+.DS_Store
+*.app/
+*.shortcut
+build/
+dist/
