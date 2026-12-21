@@ -1218,9 +1218,150 @@ def query_todos(*, include_completed: bool = True, limit: int = 120) -> list[dic
         conn.close()
 
 
+_DEV_APPS = {
+    "antigravity",
+    "orca",
+    "cursor",
+    "claude",
+    "codex",
+    "vs code",
+    "vscode",
+    "windsurf",
+    "xcode",
+    "github",
+    "gitlab",
+    "terminal",
+    "iterm",
+    "iterm2",
+    "warp",
+}
+
+_PICKUP_KEYWORDS = (
+    "取件码",
+    "提货码",
+    "取货码",
+    "凭码",
+    "取件",
+    "自提码",
+    "取餐码",
+    "核销码",
+    "丰巢",
+    "菜鸟",
+    "驿站",
+    "快递柜",
+    "兔喜",
+    "妈妈驿站",
+    "近邻宝",
+    "速递易",
+    "蜂巢",
+    "顺丰柜",
+    "京东自提",
+    "货架",
+    "代收点",
+)
+
+_ORDER_KEYWORDS = (
+    "快递",
+    "包裹",
+    "物流",
+    "派送",
+    "签收",
+    "运单",
+    "订单",
+    "航班",
+    "车次",
+    "高铁",
+    "火车",
+    "机票",
+    "登机",
+    "预约",
+    "顺丰",
+    "中通",
+    "圆通",
+    "申通",
+    "韵达",
+    "极兔",
+    "邮政",
+    "ems",
+    "京东物流",
+    "美团",
+    "饿了么",
+)
+
+_DEV_CODE_EXTS = (
+    ".py",
+    ".js",
+    ".ts",
+    ".tsx",
+    ".jsx",
+    ".md",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".swift",
+    ".html",
+    ".css",
+    ".sh",
+    ".sql",
+    ".txt",
+    ".log",
+)
+
+
+def _looks_like_dev_artifact(code: str, item: dict[str, Any]) -> bool:
+    c = (code or "").strip()
+    if not c:
+        return True
+    low = c.lower()
+    if "/" in c or "\\" in c or low.endswith(_DEV_CODE_EXTS):
+        return True
+    if low in {"main", "master", "dev", "develop", "head", "origin/main"}:
+        return True
+    app_low = (item.get("app_name") or "").strip().lower()
+    has_project = bool((item.get("project_name") or "").strip())
+    is_dev_source = has_project or app_low in _DEV_APPS
+    if is_dev_source and item.get("category") != "order":
+        return True
+    # Pure lowercase hex string of length 7-12 or 40 (git commit hash) without digits-only pickup shape
+    if len(c) in (7, 8, 9, 10, 11, 12, 40) and all(ch in "0123456789abcdef" for ch in low) and any(
+        ch in "abcdef" for ch in low
+    ):
+        return True
+    return False
+
+
+def _classify_code(code: str, item: dict[str, Any]) -> str:
+    if _looks_like_dev_artifact(code, item):
+        return "other"
+
+    blob = " ".join(
+        [
+            item.get("title") or "",
+            item.get("summary") or "",
+            item.get("raw_content") or "",
+            item.get("sender") or "",
+            item.get("app_name") or "",
+        ]
+    ).lower()
+    cat = (item.get("category") or "").lower()
+
+    if any(kw in blob for kw in _PICKUP_KEYWORDS):
+        return "pickup"
+    if cat == "order":
+        # Short numeric / hyphenated code in an order item is almost always a pickup code
+        stripped = code.strip().replace("-", "").replace(" ", "")
+        if 3 <= len(stripped) <= 10 and stripped.isdigit():
+            return "pickup"
+        return "order"
+    if cat == "schedule" or any(kw in blob for kw in _ORDER_KEYWORDS):
+        return "order"
+    return "other"
+
+
 def query_codes_and_schedules(*, limit: int = 80) -> dict[str, list[dict[str, Any]]]:
     conn = _get_conn()
     try:
+        scan_limit = max(int(limit), 200)
         rows = conn.execute(
             """
             SELECT * FROM items
@@ -1228,28 +1369,38 @@ def query_codes_and_schedules(*, limit: int = 80) -> dict[str, list[dict[str, An
             ORDER BY created_at DESC
             LIMIT ?
             """,
-            (limit,),
+            (scan_limit,),
         ).fetchall()
-        codes: list[dict[str, Any]] = []
+        pickup_codes: list[dict[str, Any]] = []
+        order_codes: list[dict[str, Any]] = []
+        other_codes: list[dict[str, Any]] = []
         schedules: list[dict[str, Any]] = []
         for r in rows:
             item = _row_to_dict(r)
             ent = item["entities"] or {}
             for code in ent.get("codes") or []:
-                codes.append(
-                    {
-                        "id": f"{item['id']}::code::{code}",
-                        "item_id": item["id"],
-                        "code": code,
-                        "title": item["title"],
-                        "summary": item["summary"],
-                        "app_name": item["app_name"],
-                        "sender": item["sender"],
-                        "group_key": item["group_key"],
-                        "locations": ent.get("locations") or [],
-                        "created_at": item["created_at"],
-                    }
-                )
+                code_type = _classify_code(str(code), item)
+                entry = {
+                    "id": f"{item['id']}::code::{code}",
+                    "item_id": item["id"],
+                    "code": code,
+                    "code_type": code_type,
+                    "title": item["title"],
+                    "summary": item["summary"],
+                    "category": item["category"],
+                    "app_name": item["app_name"],
+                    "sender": item["sender"],
+                    "group_key": item["group_key"],
+                    "locations": ent.get("locations") or [],
+                    "is_read": bool(item["is_read"]),
+                    "created_at": item["created_at"],
+                }
+                if code_type == "pickup":
+                    pickup_codes.append(entry)
+                elif code_type == "order":
+                    order_codes.append(entry)
+                else:
+                    other_codes.append(entry)
             dates = ent.get("dates") or []
             if dates or item["category"] == "schedule":
                 schedules.append(
@@ -1266,7 +1417,14 @@ def query_codes_and_schedules(*, limit: int = 80) -> dict[str, list[dict[str, An
                         "created_at": item["created_at"],
                     }
                 )
-        return {"codes": codes[:50], "schedules": schedules[:50]}
+        clean_codes = pickup_codes + order_codes
+        return {
+            "pickup_codes": pickup_codes[:50],
+            "order_codes": order_codes[:50],
+            "codes": clean_codes[:50],
+            "other_codes": other_codes[:30],
+            "schedules": schedules[:50],
+        }
     finally:
         conn.close()
 
