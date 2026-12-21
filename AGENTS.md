@@ -13,4 +13,5 @@
 ## 变更与验证约定
 - 修改后端 Python 代码后运行 `python3 -m py_compile server/app/*.py` 检查语法；
 - 修改 `server/app/static/index.html` 或 `sw.js` 后验证 JS 语法与 PWA 资源路由（`/manifest.webmanifest`、`/sw.js`、`/apple-touch-icon.png`、`/icons/icon-180.png`）；
-- 部署远程服务端前务必先备份线上 `app/` 目录，保留线上 `.env` 与 `data/` 不被覆盖，重启后验证 `/health` 返回 `200 OK`。
+- 部署远程服务端前务必先备份线上 `app/` 目录，保留线上 `.env` 与 `data/` 不被覆盖，重启后验证 `/health` 返回 `200 OK`；
+- **每次更新部署后，必须同步重新编译并重启本地 macOS 客户端**（参考 `AGENTS.local.md` 中的 `SERVER_URL` 执行 `./client-macos/build.sh` 并重启 `/Applications/VaultClient.app`）。
