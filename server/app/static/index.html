@@ -546,6 +546,69 @@
       .card-foot button { min-height: 34px; padding: 5px 10px !important; font-size: 12.5px !important; }
     }
 
+    /* Personal Profile / Me View (#view-me) */
+    .me-wrap { max-width: 720px; margin: 0 auto; width: 100%; }
+    .me-hero {
+      background: linear-gradient(135deg, #07c160 0%, #059e4f 100%);
+      color: #fff; border-radius: 16px; padding: 20px; margin-bottom: 14px;
+      display: flex; align-items: center; gap: 15px;
+      box-shadow: 0 8px 24px rgba(7, 193, 96, 0.22);
+    }
+    .me-hero-av {
+      width: 58px; height: 58px; border-radius: 14px;
+      background: rgba(255, 255, 255, 0.22); backdrop-filter: blur(8px);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 22px; font-weight: 700; color: #fff; flex-shrink: 0;
+      border: 1px solid rgba(255, 255, 255, 0.3);
+    }
+    .me-hero-info { flex: 1; min-width: 0; }
+    .me-hero-name { font-size: 19px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .me-status-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.2);
+    }
+    .me-status-dot { width: 6px; height: 6px; border-radius: 50%; background: #bbf7d0; }
+    .me-hero-sub { font-size: 12.5px; opacity: 0.9; margin-top: 5px; }
+    .me-kpi-grid {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px;
+    }
+    @media (max-width: 600px) {
+      .me-kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    .me-kpi {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      padding: 13px 14px; cursor: pointer; transition: transform .12s, border-color .15s;
+      text-align: left;
+    }
+    .me-kpi:hover { border-color: var(--green); transform: translateY(-1px); }
+    .me-kpi-val { font-size: 22px; font-weight: 700; color: var(--text); line-height: 1.15; }
+    .me-kpi-val.green { color: var(--green); }
+    .me-kpi-val.danger { color: var(--danger); }
+    .me-kpi-lbl { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .me-kpi-sub { font-size: 11px; color: var(--muted); opacity: 0.8; margin-top: 2px; }
+    .me-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+      padding: 14px 16px; margin-bottom: 12px;
+    }
+    .me-card-title { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 10px; }
+    .me-dist-pills { display: flex; flex-wrap: wrap; gap: 7px; }
+    .me-group {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+      overflow: hidden; margin-bottom: 12px;
+    }
+    .me-row {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 14px 16px; background: transparent; color: var(--text);
+      border: none; border-bottom: 1px solid var(--border); border-radius: 0;
+      font-size: 14.5px; font-weight: 400; text-align: left; cursor: pointer;
+    }
+    .me-row:last-child { border-bottom: none; }
+    .me-row:hover { background: var(--hover); }
+    .me-row-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .me-row-right { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .me-row.logout-row { justify-content: center; color: var(--danger); font-weight: 600; }
+
     /* Native macOS & iOS Dark Mode */
     @media (prefers-color-scheme: dark) {
       :root {
@@ -581,6 +644,9 @@
       .ai-msg.user .ai-bubble { background: var(--user-bubble); color: #ecfdf5; }
       .rail { background: rgba(24, 24, 27, 0.94); border-color: var(--border); }
       .m-list-title, .m-hdr-btn { color: var(--text); }
+      .me-kpi, .me-card, .me-group { background: var(--panel); border-color: var(--border); }
+      .me-row { color: var(--text); border-color: var(--border); }
+      .me-row:hover { background: var(--hover); }
     }
   </style>
 </head>
@@ -607,7 +673,7 @@
   <!-- App Shell -->
   <div id="appView" class="hidden">
     <aside class="rail">
-      <div class="rail-avatar" id="userAvatar" title="已登录账号">V</div>
+      <div class="rail-avatar" id="userAvatar" title="个人主页与设置" style="cursor:pointer" onclick="switchView('me')">V</div>
       <div class="rail-nav">
         <button class="rail-btn active" data-view="inbox" title="收件箱与会话" onclick="switchView('inbox')">
           <svg viewBox="0 0 24 24"><path d="M12 3C6.5 3 2 6.6 2 11c0 2.5 1.4 4.7 3.6 6.2L4.5 21l4.1-1.9c1.1.3 2.2.5 3.4.5 5.5 0 10-3.6 10-8.6S17.5 3 12 3z"/></svg>
@@ -635,7 +701,7 @@
           <svg viewBox="0 0 24 24"><path d="M7 2v11h3v9l7-12h-4l4-8z"/></svg>
           <span class="rail-lbl">接入</span>
         </button>
-        <button class="rail-btn m-only-btn" title="更多与设置" onclick="openMobileMore()">
+        <button class="rail-btn m-only-btn" data-view="me" title="我的个人主页" onclick="switchView('me')">
           <svg viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
           <span class="rail-lbl">我的</span>
         </button>
@@ -912,6 +978,19 @@
           <button onclick="sendTestNotification()">发送一条测试通知</button>
         </div>
         <div class="scroll-pane" id="guidePane"></div>
+      </div>
+
+      <!-- View 7: Personal Profile / Me Dashboard -->
+      <div id="view-me" class="hidden" style="display:flex;flex-direction:column;height:100%">
+        <div class="topbar">
+          <div class="topbar-title">个人主页</div>
+          <button class="ghost" onclick="refreshAll(true);loadMeDashboard()">刷新同步</button>
+        </div>
+        <div class="scroll-pane">
+          <div class="me-wrap" id="meDashboardPane">
+            <div style="text-align:center;color:var(--muted);padding:32px">正在加载个人数据...</div>
+          </div>
+        </div>
       </div>
     </main>
   </div>
@@ -1338,7 +1417,7 @@ document.addEventListener('keydown', (e) => {
 function switchView(name) {
   currentView = name;
   document.querySelectorAll('.rail-btn[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === name));
-  ['inbox', 'actions', 'manual', 'digest', 'raw', 'guide'].forEach(v => $('view-' + v).classList.toggle('hidden', v !== name));
+  ['inbox', 'actions', 'manual', 'digest', 'raw', 'guide', 'me'].forEach(v => $('view-' + v).classList.toggle('hidden', v !== name));
   const showConv = (name === 'inbox');
   $('convCol').classList.toggle('hidden', !showConv);
   $('mainCol').classList.toggle('inbox-active', showConv);
@@ -1352,6 +1431,152 @@ function switchView(name) {
   if (name === 'digest') loadDigest();
   if (name === 'raw') renderRawList();
   if (name === 'guide') loadGuide();
+  if (name === 'me') loadMeDashboard();
+}
+
+let cachedModelName = '';
+let cachedCatLabels = {};
+
+async function loadMeDashboard() {
+  const pane = $('meDashboardPane');
+  if (!pane) return;
+  try {
+    const [stRes, hubRes, rulesRes] = await Promise.all([
+      api('/api/stats'),
+      api('/api/codes'),
+      api('/api/settings/classification-rules')
+    ]);
+    const st = await stRes.json();
+    const hub = await hubRes.json();
+    const rulesObj = await rulesRes.json().catch(() => ({ rules: '' }));
+
+    const pendingPickups = (hub.pickup_codes || []).filter(c => !c.is_handled).length;
+    const pendingDecisions = (hub.decisions || []).filter(d => !d.is_handled).length;
+    const unread = Number(st.unread_useful || 0);
+    const totalUseful = Number(st.total_useful || 0);
+    const todayUseful = Number(st.today_useful || 0);
+    const totalNoise = Number(st.total_noise || 0);
+    const totalTokens = Number(st.total_tokens || 0);
+    const hasCustomRules = Boolean((rulesObj.rules || '').trim());
+
+    const hasMacBridge = Boolean(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.vaultBridge);
+    const isStandalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+    let notifStatus = '未开启';
+    if (hasMacBridge) notifStatus = 'macOS 原生';
+    else if (typeof Notification === 'undefined') notifStatus = '需 HTTPS';
+    else if (Notification.permission === 'granted') notifStatus = '已开启';
+    else if (Notification.permission === 'denied') notifStatus = '已拒绝';
+
+    const byCat = st.by_category || {};
+    const catEntries = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+    const catPillsHtml = catEntries.length
+      ? catEntries.map(([k, cnt]) => {
+          const lbl = cachedCatLabels[k] || k;
+          return `<span class="chip" style="cursor:pointer" onclick="jumpToCategory('${esc(k)}')">${esc(lbl)} <b>${cnt}</b></span>`;
+        }).join('')
+      : '<span style="font-size:12.5px;color:var(--muted)">暂无分类统计</span>';
+
+    const avText = loggedUser ? loggedUser.slice(-2) : 'V';
+    pane.innerHTML = `
+      <div class="me-hero">
+        <div class="me-hero-av">${esc(avText)}</div>
+        <div class="me-hero-info">
+          <div class="me-hero-name">
+            <span>${esc(loggedUser || '个人归档')}</span>
+            <span class="me-status-pill"><span class="me-status-dot"></span>在线</span>
+          </div>
+          <div class="me-hero-sub">${esc(cachedModelName || 'deepseek-flash')} · 严格只读 · ${isStandalone ? '独立 PWA 运行中' : (hasMacBridge ? 'macOS 桌面端' : 'Web 浏览器')}</div>
+        </div>
+      </div>
+
+      <div class="me-kpi-grid">
+        <div class="me-kpi" onclick="openPickupCodes()">
+          <div class="me-kpi-val ${pendingPickups > 0 ? 'green' : ''}">${pendingPickups}</div>
+          <div class="me-kpi-lbl">📦 待取快递</div>
+          <div class="me-kpi-sub">共 ${(hub.pickup_codes || []).length} 个取件码</div>
+        </div>
+        <div class="me-kpi" onclick="openDecisionsHub()">
+          <div class="me-kpi-val ${pendingDecisions > 0 ? 'danger' : ''}">${pendingDecisions}</div>
+          <div class="me-kpi-lbl">🚨 等我决策</div>
+          <div class="me-kpi-sub">AI 阻塞/待确认</div>
+        </div>
+        <div class="me-kpi" onclick="openUnreadInbox()">
+          <div class="me-kpi-val ${unread > 0 ? 'danger' : ''}">${unread}</div>
+          <div class="me-kpi-lbl">📬 未读消息</div>
+          <div class="me-kpi-sub">待办 ${Number(st.pending_todos || 0)} 项</div>
+        </div>
+        <div class="me-kpi" onclick="switchView('inbox')">
+          <div class="me-kpi-val">${totalUseful}</div>
+          <div class="me-kpi-lbl">📚 有效归档</div>
+          <div class="me-kpi-sub">今日 +${todayUseful} · 拦截噪音 ${totalNoise}</div>
+        </div>
+      </div>
+
+      <div class="me-card">
+        <div class="me-card-title">📊 分类分布（点击直达筛选） · 累计 AI 消耗 ${(totalTokens / 1000).toFixed(1)}k tokens</div>
+        <div class="me-dist-pills">${catPillsHtml}</div>
+      </div>
+
+      <div class="me-group">
+        <button class="me-row" onclick="openAIRulesModal()">
+          <span class="me-row-left"><span>🧠</span><span>AI 智能分类规则与一键重分类</span></span>
+          <span class="me-row-right">${hasCustomRules ? '已自定义' : '默认三轴'} ›</span>
+        </button>
+        <button class="me-row" onclick="enableSystemNotifications().then(()=>loadMeDashboard())">
+          <span class="me-row-left"><span>🔔</span><span>系统通知提醒</span></span>
+          <span class="me-row-right">${notifStatus} ›</span>
+        </button>
+        <button class="me-row" onclick="markAllReadFromMe()">
+          <span class="me-row-left"><span>✅</span><span>一键将全部未读标为已读</span></span>
+          <span class="me-row-right">${unread > 0 ? unread + ' 条未读' : '已清空'} ›</span>
+        </button>
+        <button class="me-row" onclick="switchView('raw')">
+          <span class="me-row-left"><span>📄</span><span>完整未整理原始记录</span></span>
+          <span class="me-row-right">查看 ›</span>
+        </button>
+        <button class="me-row" onclick="switchView('guide')">
+          <span class="me-row-left"><span>⚡</span><span>iPhone / Mac 采集接入向导</span></span>
+          <span class="me-row-right">配置 ›</span>
+        </button>
+      </div>
+
+      <div class="me-group">
+        <button class="me-row" onclick="openPwdModal()">
+          <span class="me-row-left"><span>🔑</span><span>修改登录密码</span></span>
+          <span class="me-row-right">scrypt 加密 ›</span>
+        </button>
+        <button class="me-row logout-row" onclick="doLogout()">退出登录</button>
+      </div>
+    `;
+  } catch (e) {
+    pane.innerHTML = `<div class="panel-card" style="color:var(--danger)">加载失败：${esc(e.message)}</div>`;
+  }
+}
+
+function openDecisionsHub() {
+  currentHubTab = 'decisions';
+  document.querySelectorAll('.seg-tab').forEach(b => b.classList.toggle('active', b.dataset.hub === 'decisions'));
+  switchView('actions');
+}
+
+function openUnreadInbox() {
+  switchView('inbox');
+  applyQuickFilter('unread');
+}
+
+function jumpToCategory(cat) {
+  switchView('inbox');
+  setCat(cat);
+}
+
+async function markAllReadFromMe() {
+  await api('/api/items/mark-read', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ all: true, is_read: true })
+  });
+  toast('已将全部消息标为已读');
+  await Promise.all([loadStats(), loadGroups(), loadMeDashboard()]);
 }
 
 // Filters
@@ -2437,6 +2662,8 @@ async function boot() {
     if (!res.ok) { showLogin(); return; }
     const info = await res.json();
     loggedUser = info.username || '';
+    cachedModelName = info.model || '';
+    cachedCatLabels = info.categories || {};
     $('userAvatar').textContent = loggedUser ? loggedUser.slice(-2) : 'V';
     $('footerUser').textContent = '账号: ' + loggedUser;
     showApp();
