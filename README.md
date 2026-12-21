@@ -84,9 +84,12 @@ SERVER_URL="https://YOUR_SERVER_DOMAIN/" ./build.sh
 
 安装到 `/Applications/VaultClient.app` 后，按 `⌘,` 打开偏好设置填入 `VAULT_TOKEN` 即可开启「自动捕获 Mac 通知」与快速录入浮窗。
 
-### 3. 安装 iOS 原生客户端
+### 3. iPhone 使用方式（PWA 免安装 / 原生客户端）
 
-详见 [client-ios/README.md](client-ios/README.md)。支持原生 `AppIntent`（短信/邮件自动化及 Action Button 截屏归档）、系统分享面板秒存与桌面/锁屏小组件。
+- **方式 A（推荐，免 Xcode、永不过期）：iOS PWA 添加到主屏幕**
+  1. 用 iPhone Safari 打开你的服务地址并登录；
+  2. 点击底部分享按钮 → **「添加到主屏幕」**，桌面即生成独立全屏绿色图标 App，自动适配灵动岛与底部手势条，支持左滑返回与微信风格底栏。
+- **方式 B（原生 iOS 客户端）**：详见 [client-ios/README.md](client-ios/README.md)。支持原生 `AppIntent`（短信/邮件自动化及 Action Button 截屏归档）、系统分享面板秒存与桌面/锁屏小组件。
 
 ## License
 

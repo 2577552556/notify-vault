@@ -2,6 +2,7 @@
 .env
 *.env
 !*.env.example
+AGENTS.local.md
 
 # Runtime data & local databases
 data/

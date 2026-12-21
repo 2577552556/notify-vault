@@ -2,11 +2,15 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#07c160" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#ededed" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="关键信息库" />
   <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/icon-180.png" />
+  <link rel="icon" type="image/png" href="/icons/favicon.png" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <title>Notify Vault · 关键信息库</title>
   <style>
@@ -401,7 +405,45 @@
     .form-row input, .form-row select, .form-row textarea { width: 100%; }
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 
-    /* Mobile / PWA Responsive */
+    /* Mobile / PWA Responsive (iPhone 17 WeChat-style standalone PWA) */
+    .rail-lbl { display: none; }
+    .m-only-btn { display: none; }
+    .m-list-header { display: none; }
+    .m-install-banner {
+      display: none; margin: 8px 10px 2px; padding: 9px 11px; border-radius: 10px;
+      background: #e9f9f0; border: 1px solid #bcebd0; color: #14532d;
+      font-size: 12px; line-height: 1.45; align-items: center; gap: 8px;
+    }
+    .m-install-banner button {
+      background: transparent; color: #166534; padding: 2px 6px; font-size: 16px; line-height: 1; flex-shrink: 0;
+    }
+    .m-sheet-mask {
+      position: fixed; inset: 0; background: rgba(0,0,0,.38); z-index: 260;
+      display: flex; align-items: flex-end; justify-content: center;
+    }
+    .m-sheet {
+      width: 100%; max-width: 520px; background: #f5f5f5;
+      border-radius: 16px 16px 0 0; padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
+      box-shadow: 0 -8px 28px rgba(0,0,0,.16);
+    }
+    .m-sheet-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 4px 6px 12px;
+    }
+    .m-sheet-group {
+      background: #fff; border-radius: 12px; overflow: hidden; margin-bottom: 10px;
+      border: 1px solid #ececec;
+    }
+    .m-sheet-item {
+      width: 100%; display: flex; align-items: center; justify-content: space-between;
+      padding: 13px 15px; background: #fff; color: var(--text);
+      border: none; border-bottom: 1px solid #f2f2f2; border-radius: 0;
+      font-size: 15px; font-weight: 400; text-align: left;
+    }
+    .m-sheet-item:last-child { border-bottom: none; }
+    .m-sheet-item:hover { background: #f9fafb; }
+    .m-sheet-item.danger-item { color: var(--danger); justify-content: center; font-weight: 500; }
+
     @media (max-width: 1180px) {
       .ai-drawer {
         position: fixed; top: 0; right: 0; bottom: 0; width: 400px; max-width: 94vw;
@@ -409,19 +451,83 @@
       }
     }
     @media (max-width: 820px) {
-      #appView { flex-direction: column-reverse; }
+      html, body {
+        height: 100dvh; overflow: hidden; overscroll-behavior: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      input, select, textarea { font-size: 16px; }
+      #loginView { height: 100dvh; padding: 20px 16px env(safe-area-inset-bottom); }
+      #appView {
+        height: 100dvh; flex-direction: column-reverse; position: relative;
+      }
+
+      /* 微信 iOS 风格底部毛玻璃 Tab 栏（适配 iPhone 17 底部安全区） */
       .rail {
-        width: 100%; height: 56px; flex-direction: row; padding: 0 8px;
-        justify-content: space-around; border-top: 1px solid #374151;
+        width: 100%; height: calc(56px + env(safe-area-inset-bottom));
+        flex-direction: row; padding: 4px 4px env(safe-area-inset-bottom);
+        justify-content: space-around; align-items: center;
+        background: rgba(247, 247, 247, 0.94);
+        backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+        border-top: 1px solid #e2e2e2; flex-shrink: 0; z-index: 40;
       }
       .rail-avatar, .rail-bottom { display: none; }
       .rail-nav { flex-direction: row; gap: 0; width: 100%; justify-content: space-around; }
-      .conv-col { width: 100%; border-right: none; }
+      .rail-btn {
+        flex: 1; height: 48px; border-radius: 8px;
+        flex-direction: column; gap: 2px; color: #555;
+      }
+      .rail-btn:hover { background: transparent; color: #555; }
+      .rail-btn.active { background: transparent; color: var(--green); }
+      .rail-btn svg { width: 22px; height: 22px; }
+      .rail-lbl { display: block; font-size: 10.5px; font-weight: 500; line-height: 1.1; }
+      .rail-badge { top: 1px; right: calc(50% - 22px); }
+      .rail-btn[data-view="raw"], .rail-btn[data-view="guide"] { display: none; }
+      .m-only-btn { display: flex; }
+
+      /* 顶部安全区适配（灵动岛不遮挡） */
+      .m-list-header {
+        display: flex; align-items: center; justify-content: space-between;
+        padding: calc(10px + env(safe-area-inset-top)) 14px 8px;
+        background: #ededed; border-bottom: 1px solid #e5e5e5; flex-shrink: 0;
+      }
+      .m-list-title { font-size: 17px; font-weight: 600; color: var(--text); }
+      .m-hdr-actions { display: flex; gap: 6px; align-items: center; }
+      .m-hdr-btn {
+        background: transparent; color: var(--text); border: none;
+        padding: 5px 8px; font-size: 13px; border-radius: 6px;
+      }
+      .m-hdr-btn:hover { background: rgba(0,0,0,.05); }
+      .m-install-banner.show { display: flex; }
+
+      .conv-col { width: 100%; flex: 1; border-right: none; background: #fff; }
+      .side-head { background: #ededed; padding: 8px 12px; }
+      .search-input { background: #fff; font-size: 15px; padding: 8px 10px; border-radius: 8px; }
+      .flt-toggle { background: #fff; padding: 8px 11px; font-size: 13px; border-radius: 8px; }
+      .conv-list { -webkit-overflow-scrolling: touch; }
+      .conv-row { padding: 12px 14px; background: #fff; }
+      .conv-av { width: 46px; height: 46px; border-radius: 8px; font-size: 16px; }
+      .conv-name { font-size: 15.5px; }
+      .conv-preview { font-size: 13px; }
+      .side-footer { display: none; }
+
+      /* 进会话详情页时隐藏底部 Tab 栏（微信原生交互） */
       #appView.mobile-detail .conv-col { display: none; }
+      #appView.mobile-detail.in-inbox-detail .rail { display: none; }
       #appView:not(.mobile-detail) .main-col.inbox-active { display: none; }
+      .main-col { width: 100%; flex: 1; min-height: 0; }
+      .topbar {
+        height: auto; min-height: calc(48px + env(safe-area-inset-top));
+        padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+        background: #ededed;
+      }
       .mobile-back { display: inline-flex; }
-      .stream-pane { padding: 10px 12px 24px; }
-      .scroll-pane { padding: 12px; }
+      .stream-pane { padding: 10px 12px calc(18px + env(safe-area-inset-bottom)); -webkit-overflow-scrolling: touch; }
+      .scroll-pane { padding: 12px 12px 24px; -webkit-overflow-scrolling: touch; }
+      .ai-drawer {
+        width: 100vw; max-width: 100vw;
+        padding-top: env(safe-area-inset-top);
+      }
+      .ai-composer { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
     }
   </style>
 </head>
@@ -452,23 +558,33 @@
       <div class="rail-nav">
         <button class="rail-btn active" data-view="inbox" title="收件箱与会话" onclick="switchView('inbox')">
           <svg viewBox="0 0 24 24"><path d="M12 3C6.5 3 2 6.6 2 11c0 2.5 1.4 4.7 3.6 6.2L4.5 21l4.1-1.9c1.1.3 2.2.5 3.4.5 5.5 0 10-3.6 10-8.6S17.5 3 12 3z"/></svg>
+          <span class="rail-lbl">消息</span>
           <span class="rail-badge hidden" id="unreadBadge">0</span>
         </button>
         <button class="rail-btn" data-view="actions" title="行动中心（待办 / 取件码 / 日程）" onclick="switchView('actions')">
           <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-9 14l-5-5 1.4-1.4 3.6 3.6 7.6-7.6L19 8l-9 9z"/></svg>
+          <span class="rail-lbl">行动</span>
           <span class="rail-badge todo hidden" id="todoBadge">0</span>
         </button>
         <button class="rail-btn" data-view="manual" title="快速录入 / 粘贴截图" onclick="switchView('manual')">
           <svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+          <span class="rail-lbl">录入</span>
         </button>
         <button class="rail-btn" data-view="digest" title="每日汇总 Markdown" onclick="switchView('digest')">
           <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-2 14H7v-2h10v2zm0-4H7v-2h10v2zm0-4H7V7h10v2z"/></svg>
+          <span class="rail-lbl">汇总</span>
         </button>
         <button class="rail-btn" data-view="raw" title="完整原始记录" onclick="switchView('raw')">
           <svg viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
+          <span class="rail-lbl">原文</span>
         </button>
         <button class="rail-btn" data-view="guide" title="接入向导与测试" onclick="switchView('guide')">
           <svg viewBox="0 0 24 24"><path d="M7 2v11h3v9l7-12h-4l4-8z"/></svg>
+          <span class="rail-lbl">接入</span>
+        </button>
+        <button class="rail-btn m-only-btn" title="更多与设置" onclick="openMobileMore()">
+          <svg viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+          <span class="rail-lbl">我的</span>
         </button>
       </div>
       <div class="rail-bottom">
@@ -486,6 +602,17 @@
 
     <!-- Conversations Column -->
     <section class="conv-col" id="convCol">
+      <div class="m-list-header">
+        <div class="m-list-title">关键信息库</div>
+        <div class="m-hdr-actions">
+          <button class="m-hdr-btn" onclick="refreshAll(true)">刷新</button>
+          <button class="m-hdr-btn" onclick="openMobileMore()">更多</button>
+        </div>
+      </div>
+      <div id="iosInstallBanner" class="m-install-banner">
+        <span style="flex:1">📱 在 iPhone Safari 点击底部 <b>分享 → 添加到主屏幕</b>，即可像原生 App 一样全屏使用、永不过期。</span>
+        <button onclick="dismissInstallBanner()" aria-label="关闭">×</button>
+      </div>
       <div class="side-head">
         <div class="search-row">
           <input id="qInput" class="search-input" placeholder="全文搜索单号、项目、发件人..." oninput="onSearchInput()" onkeydown="if(event.key==='Enter')applyFilters()" />
@@ -771,6 +898,25 @@
     </div>
   </div>
 
+  <!-- Mobile More / Settings Sheet -->
+  <div id="mobileMoreSheet" class="m-sheet-mask hidden" onclick="if(event.target===this)closeMobileMore()">
+    <div class="m-sheet">
+      <div class="m-sheet-head">
+        <div style="font-weight:600;font-size:15px" id="mobileMoreUser">账号：-</div>
+        <button class="ghost" style="padding:4px 10px;font-size:12.5px" onclick="closeMobileMore()">关闭</button>
+      </div>
+      <div class="m-sheet-group">
+        <button class="m-sheet-item" onclick="closeMobileMore();switchView('raw')"><span>📄 完整原始记录</span><span style="color:#9ca3af">›</span></button>
+        <button class="m-sheet-item" onclick="closeMobileMore();switchView('guide')"><span>⚡ iPhone 快捷指令接入向导</span><span style="color:#9ca3af">›</span></button>
+        <button class="m-sheet-item" onclick="closeMobileMore();refreshAll(true)"><span>🔄 立即同步服务器</span><span style="color:#9ca3af">›</span></button>
+      </div>
+      <div class="m-sheet-group">
+        <button class="m-sheet-item" onclick="closeMobileMore();openPwdModal()"><span>🔑 修改登录密码</span><span style="color:#9ca3af">›</span></button>
+        <button class="m-sheet-item danger-item" onclick="closeMobileMore();doLogout()">退出登录</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Lightbox Modal for Screenshot Preview -->
   <div id="imgModal" class="modal-mask hidden" onclick="this.classList.add('hidden')">
     <img id="imgModalSrc" style="max-width:92vw;max-height:90vh;border-radius:10px;box-shadow:0 16px 40px rgba(0,0,0,.4)" />
@@ -965,18 +1111,60 @@ function toggleAIDrawer(force) {
   if (open) loadChatHistory();
 }
 
-function closeMobileDetail() {
-  $('appView').classList.remove('mobile-detail');
+function isMobileLayout() {
+  return window.matchMedia && window.matchMedia('(max-width: 820px)').matches;
 }
+
+function openMobileMore() {
+  $('mobileMoreUser').textContent = '账号：' + (loggedUser || '-');
+  $('mobileMoreSheet').classList.remove('hidden');
+}
+
+function closeMobileMore() {
+  $('mobileMoreSheet').classList.add('hidden');
+}
+
+function maybeShowIOSInstallBanner() {
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isStandalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  const dismissed = localStorage.getItem('vault_ios_pwa_tip_dismissed') === '1';
+  if (isIOS && !isStandalone && !dismissed) {
+    $('iosInstallBanner').classList.add('show');
+  }
+}
+
+function dismissInstallBanner() {
+  $('iosInstallBanner').classList.remove('show');
+  try { localStorage.setItem('vault_ios_pwa_tip_dismissed', '1'); } catch {}
+}
+
+function closeMobileDetail(fromPopState = false) {
+  $('appView').classList.remove('mobile-detail');
+  $('appView').classList.remove('in-inbox-detail');
+  if (!fromPopState && history.state && history.state.vaultDetail) {
+    history.back();
+  }
+}
+
+window.addEventListener('popstate', () => {
+  if ($('appView').classList.contains('in-inbox-detail')) {
+    closeMobileDetail(true);
+  }
+});
 
 function switchView(name) {
   currentView = name;
   document.querySelectorAll('.rail-btn[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === name));
   ['inbox', 'actions', 'manual', 'digest', 'raw', 'guide'].forEach(v => $('view-' + v).classList.toggle('hidden', v !== name));
-  const showConv = (name === 'inbox' || name === 'raw');
+  const showConv = (name === 'inbox');
   $('convCol').classList.toggle('hidden', !showConv);
   $('mainCol').classList.toggle('inbox-active', showConv);
-  if (!showConv) $('appView').classList.add('mobile-detail');
+  $('appView').classList.remove('in-inbox-detail');
+  if (!showConv) {
+    $('appView').classList.add('mobile-detail');
+  } else if (isMobileLayout()) {
+    $('appView').classList.remove('mobile-detail');
+  }
   if (name === 'actions') loadActionHub();
   if (name === 'digest') loadDigest();
   if (name === 'raw') renderRawList();
@@ -1149,7 +1337,15 @@ function renderConvList() {
 
 async function selectGroup(key) {
   selectedGroupKey = key;
-  $('appView').classList.add('mobile-detail');
+  const appEl = $('appView');
+  const enteringDetail = isMobileLayout() && currentView === 'inbox' && !appEl.classList.contains('in-inbox-detail');
+  appEl.classList.add('mobile-detail');
+  if (currentView === 'inbox') {
+    appEl.classList.add('in-inbox-detail');
+    if (enteringDetail) {
+      try { history.pushState({ vaultDetail: true }, ''); } catch {}
+    }
+  }
   renderConvList();
   await loadGroupItems(true);
   if (!$('aiDrawer').classList.contains('hidden')) {
@@ -1847,6 +2043,7 @@ async function boot() {
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
+maybeShowIOSInstallBanner();
 boot();
 </script>
 </body>

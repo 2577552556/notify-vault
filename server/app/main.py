@@ -983,27 +983,15 @@ def category_md(category: str, _: str = Depends(require_auth)) -> PlainTextRespo
 
 
 @app.get("/manifest.webmanifest")
-def manifest() -> Response:
-    content = {
-        "name": "Notify Vault · 关键信息库",
-        "short_name": "信息库",
-        "description": "个人通知与关键信息 AI 归档库",
-        "start_url": "/",
-        "display": "standalone",
-        "background_color": "#f5f5f5",
-        "theme_color": "#07c160",
-        "icons": [
-            {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}
-        ],
-    }
-    return Response(
-        content=json.dumps(content, ensure_ascii=False),
+def manifest() -> FileResponse:
+    return FileResponse(
+        STATIC_DIR / "manifest.webmanifest",
         media_type="application/manifest+json",
     )
 
 
 @app.get("/icon.svg")
-def pwa_icon() -> Response:
+def pwa_icon_svg() -> Response:
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">'
         '<rect width="192" height="192" rx="44" fill="#07c160"/>'
@@ -1015,22 +1003,25 @@ def pwa_icon() -> Response:
 
 
 @app.get("/sw.js")
-def service_worker() -> Response:
-    js = """const CACHE = 'notify-vault-shell-v2';
-self.addEventListener('install', e => {
-  self.skipWaiting();
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(['/', '/manifest.webmanifest', '/icon.svg'])).catch(() => {}));
-});
-self.addEventListener('activate', e => {
-  e.waitUntil(self.clients.claim());
-});
-self.addEventListener('fetch', e => {
-  const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.pathname.startsWith('/api/')) return;
-  e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
-});
-"""
-    return Response(content=js, media_type="application/javascript")
+def service_worker() -> FileResponse:
+    return FileResponse(
+        STATIC_DIR / "sw.js",
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+    )
+
+
+@app.get("/apple-touch-icon.png")
+def apple_touch_icon() -> FileResponse:
+    return FileResponse(STATIC_DIR / "icons" / "icon-180.png", media_type="image/png")
+
+
+@app.get("/icons/{filename}")
+def pwa_icon_png(filename: str) -> FileResponse:
+    allowed = {"icon-180.png", "icon-192.png", "icon-512.png", "favicon.png"}
+    if filename not in allowed:
+        raise HTTPException(status_code=404, detail="图标不存在")
+    return FileResponse(STATIC_DIR / "icons" / filename, media_type="image/png")
 
 
 @app.get("/")
