@@ -94,14 +94,53 @@ SOURCE_LABELS = {
 }
 
 
+_CONTAINER_APP_NAMES = {
+    "微信",
+    "wechat",
+    "信息",
+    "短信",
+    "imessage",
+    "sms",
+    "邮件",
+    "mail",
+    "钉钉",
+    "飞书",
+    "企业微信",
+    "qq",
+    "telegram",
+    "slack",
+    "antigravity",
+    "orca",
+    "cursor",
+    "claude",
+    "codex",
+    "vs code",
+    "vscode",
+    "windsurf",
+    "xcode",
+    "github",
+    "gitlab",
+    "通知",
+    "iphone 通知",
+    "mac 通知",
+    "其他项目",
+    "其他",
+}
+
+_MESSAGING_APPS = {"微信", "wechat", "信息", "短信", "imessage", "sms", "邮件", "mail", "钉钉", "飞书", "企业微信", "qq", "telegram", "slack"}
+
+
 def compute_group_key(app_name: str, project_name: str, sender: str, source: str) -> str:
     app = (app_name or "").strip()
     proj = (project_name or "").strip()
+    snd = (sender or "").strip()
     if proj:
         return f"{app} · {proj}" if app else proj
+    # Messaging apps should group by the actual person or chat group, not lump everyone into "微信"/"信息"
+    if app.lower() in _MESSAGING_APPS and snd:
+        return snd
     if app:
         return app
-    snd = (sender or "").strip()
     if snd:
         return snd
     return SOURCE_LABELS.get(source, source) or "其他项目"
@@ -671,9 +710,17 @@ def finalize_item_extraction(
                 canonical_hint = (extracted.get("canonical_entity") or "").strip()
                 ent_type = (extracted.get("entity_type") or "").strip().lower()
                 if not ent_type:
-                    ent_type = "project" if final_project else ("person" if final_sender and not final_app else "app")
-                aliases_in = [x for x in (canonical_hint, raw_group, final_sender) if x]
-                candidate = canonical_hint or raw_group
+                    ent_type = "project" if final_project else ("person" if final_sender and (not final_app or final_app.lower() in _MESSAGING_APPS) else "app")
+                # Never feed container app names ("微信"/"信息"/"Antigravity") as person/project aliases!
+                if final_project:
+                    candidate = raw_group
+                    aliases_in = [raw_group]
+                else:
+                    candidate = canonical_hint if (canonical_hint and canonical_hint.lower() not in _CONTAINER_APP_NAMES) else raw_group
+                    aliases_in = [
+                        x for x in (candidate, raw_group, final_sender)
+                        if x and x.lower() not in _CONTAINER_APP_NAMES
+                    ]
                 resolved_ent = _resolve_entity_locked(
                     conn,
                     candidate_name=candidate,
@@ -2063,11 +2110,20 @@ def compute_entity_ttl_days(mention_count: int) -> float:
 
 
 def _norm_entity_key(name: str) -> str:
-    return re.sub(r"[\s·\-_/()（）]+", "", (name or "").strip()).lower()
+    # Strip spaces, punctuation, and decorative emoji so "孟祥旭" == "孟祥旭🗽"
+    cleaned = re.sub(r"[\s·\-_/()（）\[\]【】]+", "", (name or "").strip())
+    cleaned = re.sub(r"[^\w\u4e00-\u9fff]+", "", cleaned)
+    return cleaned.lower()
 
 
 def _entity_segments(name: str) -> list[str]:
-    return [p.strip().lower() for p in re.split(r"[\s·\-_/()（）]+", (name or "").strip()) if len(p.strip()) >= 2]
+    parts = re.split(r"[\s·\-_/()（）\[\]【】]+", (name or "").strip())
+    out = []
+    for p in parts:
+        c = re.sub(r"[^\w\u4e00-\u9fff]+", "", p).strip().lower()
+        if len(c) >= 2:
+            out.append(c)
+    return out
 
 
 def _entity_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -2096,14 +2152,19 @@ def _entity_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def _names_match_same_entity(a: str, b: str, a_type: str, b_type: str) -> bool:
+    if (a or "").strip().lower() in _CONTAINER_APP_NAMES or (b or "").strip().lower() in _CONTAINER_APP_NAMES:
+        return (a or "").strip().lower() == (b or "").strip().lower()
     na, nb = _norm_entity_key(a), _norm_entity_key(b)
     if not na or not nb:
         return False
     if na == nb:
         return True
-    # For person / org / project, match if one name is an exact whitespace/delimiter segment of the other
+    # Projects must match exact normalized key (never merge "Antigravity · xinfer" with "Antigravity · Home")
+    if a_type == "project" or b_type == "project":
+        return False
+    # For person entities only: allow matching when one is a clean single-segment name contained in the other
     # e.g., "李方雨" matches "富邦华一 李方雨"
-    if a_type in ("person", "other") or b_type in ("person", "other"):
+    if a_type == "person" and b_type == "person":
         segs_a = _entity_segments(a)
         segs_b = _entity_segments(b)
         if len(segs_a) == 1 and len(segs_a[0]) >= 2 and segs_a[0] in segs_b:
@@ -2123,17 +2184,20 @@ def _resolve_entity_locked(
     seen_at: datetime | None = None,
 ) -> dict[str, Any] | None:
     cand = (candidate_name or "").strip()[:64]
-    if not cand or cand in _GENERIC_ENTITY_NAMES:
+    if not cand or cand in _GENERIC_ENTITY_NAMES or cand.lower() in _CONTAINER_APP_NAMES:
         return None
     etype = entity_type if entity_type in VALID_ENTITY_TYPES else "other"
     dom = domain if domain in ("life", "dev") else "life"
     now = seen_at or datetime.now(LOCAL_TZ)
     now_str = now.strftime("%Y-%m-%d %H:%M:%S")
 
-    all_incoming = []
-    for nm in [cand, *(aliases or [])]:
+    # Only keep incoming aliases that actually match candidate_name (prevents cross-person pollution!)
+    all_incoming = [cand]
+    for nm in (aliases or []):
         s = (nm or "").strip()[:64]
-        if s and s not in _GENERIC_ENTITY_NAMES and s not in all_incoming:
+        if not s or s in _GENERIC_ENTITY_NAMES or s.lower() in _CONTAINER_APP_NAMES:
+            continue
+        if s not in all_incoming and _names_match_same_entity(cand, s, etype, etype):
             all_incoming.append(s)
 
     rows = conn.execute("SELECT * FROM entities ORDER BY mention_count DESC, last_seen_at DESC").fetchall()
@@ -2152,14 +2216,18 @@ def _resolve_entity_locked(
         existing_aliases: list[str] = json.loads(matched_row["aliases_json"] or "[]")
         merged_names = [old_canonical]
         for nm in existing_aliases + all_incoming:
-            if nm and nm not in merged_names:
+            if nm and nm.lower() not in _CONTAINER_APP_NAMES and nm not in merged_names:
                 merged_names.append(nm)
 
-        # Prefer the richer / more descriptive name when one contains the other (e.g. "富邦华一 李方雨" > "李方雨")
+        # Prefer the richer name when one contains the other (e.g. "富邦华一 李方雨" > "李方雨"),
+        # and prefer the cleaner name without decorative emoji when normalized keys are identical ("孟祥旭" > "孟祥旭🗽")
         new_canonical = old_canonical
         if not bool(matched_row["pinned"]):
             for nm in all_incoming:
-                if len(nm) > len(new_canonical) and _names_match_same_entity(new_canonical, nm, matched_row["entity_type"], etype):
+                if _norm_entity_key(nm) == _norm_entity_key(new_canonical):
+                    if len(nm) < len(new_canonical):
+                        new_canonical = nm
+                elif len(nm) > len(new_canonical) and _names_match_same_entity(new_canonical, nm, matched_row["entity_type"], etype):
                     new_canonical = nm
 
         new_aliases = [nm for nm in merged_names if nm != new_canonical][:24]
@@ -2188,7 +2256,6 @@ def _resolve_entity_locked(
                 matched_row["id"],
             ),
         )
-        # Retroactively unify historical items & chat threads under new_canonical
         names_to_rewrite = [nm for nm in [old_canonical, *new_aliases] if nm != new_canonical]
         if names_to_rewrite:
             ph = ",".join("?" for _ in names_to_rewrite)
@@ -2203,7 +2270,6 @@ def _resolve_entity_locked(
         updated = conn.execute("SELECT * FROM entities WHERE id = ?", (matched_row["id"],)).fetchone()
         return _entity_row_to_dict(updated)
 
-    # Create new entity
     ent_id = f"ent-{uuid.uuid4().hex[:10]}"
     init_ttl = compute_entity_ttl_days(1)
     init_exp = (now + timedelta(days=init_ttl)).strftime("%Y-%m-%d %H:%M:%S")
@@ -2341,43 +2407,70 @@ def cleanup_expired_entities() -> int:
             conn.close()
 
 
-def bootstrap_entities_from_items() -> dict[str, int]:
-    """Seed entity registry from existing non-noise items and auto-unify split aliases."""
+def rebuild_entities_and_groups() -> dict[str, int]:
+    """Cleanly rebuild entities & items.group_key from each item's true metadata (fixes any polluted aliases)."""
     with _WRITE_LOCK:
         conn = _get_conn()
         try:
+            conn.execute("DELETE FROM entities")
             rows = conn.execute(
                 """
-                SELECT id, group_key, app_name, project_name, sender, domain, created_at
+                SELECT id, source, app_name, project_name, sender, raw_content, domain, is_noise, status, created_at
                 FROM items
-                WHERE is_noise = 0 AND status = 'ready'
                 ORDER BY created_at ASC
                 """
             ).fetchall()
-            processed = 0
+            rebuilt = 0
             for r in rows:
-                gk = (r["group_key"] or "").strip()
-                if not gk or gk in _GENERIC_ENTITY_NAMES:
-                    continue
-                etype = "project" if (r["project_name"] or "").strip() else (
-                    "person" if (r["sender"] or "").strip() and not (r["app_name"] or "").strip() else "app"
-                )
-                seen_dt = None
-                try:
-                    seen_dt = datetime.strptime(r["created_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=LOCAL_TZ)
-                except Exception:
+                raw_lines = [ln.strip() for ln in (r["raw_content"] or "").splitlines() if ln.strip()]
+                app = (r["app_name"] or "").strip()
+                proj = (r["project_name"] or "").strip()
+                snd = (r["sender"] or "").strip()
+                # For WeChat group chats whose raw first line is the group name (and second line is "成员: 内容"),
+                # preserve the group chat name as the entity key!
+                chat_group = ""
+                if not proj and len(raw_lines) >= 2 and (":" in raw_lines[1] or "：" in raw_lines[1]):
+                    first_ln = raw_lines[0]
+                    if 2 <= len(first_ln) <= 32 and first_ln != snd:
+                        chat_group = first_ln
+
+                if proj:
+                    base_gk = compute_group_key(app, proj, snd, r["source"])
+                    etype = "project"
+                elif chat_group:
+                    base_gk = chat_group
+                    etype = "org"
+                else:
+                    base_gk = compute_group_key(app, proj, snd, r["source"])
+                    etype = "person" if snd and (not app or app.lower() in _MESSAGING_APPS) else "app"
+
+                final_gk = base_gk
+                if not bool(r["is_noise"]) and r["status"] == "ready":
                     seen_dt = None
-                _resolve_entity_locked(
-                    conn,
-                    candidate_name=gk,
-                    aliases=[x for x in [r["sender"]] if x],
-                    entity_type=etype,
-                    domain=r["domain"] or "life",
-                    seen_at=seen_dt,
-                )
-                processed += 1
+                    try:
+                        seen_dt = datetime.strptime(r["created_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=LOCAL_TZ)
+                    except Exception:
+                        seen_dt = None
+                    ent = _resolve_entity_locked(
+                        conn,
+                        candidate_name=base_gk,
+                        aliases=[base_gk],
+                        entity_type=etype,
+                        domain=r["domain"] or "life",
+                        seen_at=seen_dt,
+                    )
+                    if ent:
+                        final_gk = ent["canonical_name"]
+
+                conn.execute("UPDATE items SET group_key = ? WHERE id = ?", (final_gk, r["id"]))
+                rebuilt += 1
             conn.commit()
-            total_entities = conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
-            return {"processed_items": processed, "entities_count": int(total_entities)}
+            ent_cnt = conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
+            return {"rebuilt_items": rebuilt, "entities_count": int(ent_cnt)}
         finally:
             conn.close()
+
+
+def bootstrap_entities_from_items() -> dict[str, int]:
+    """Rebuild entity registry & group_keys cleanly from item metadata."""
+    return rebuild_entities_and_groups()

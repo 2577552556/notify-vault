@@ -1,4 +1,4 @@
-const CACHE_NAME = 'notify-vault-shell-v1';
+const CACHE_NAME = 'notify-vault-shell-v3';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',

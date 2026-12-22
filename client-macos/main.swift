@@ -683,7 +683,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
-        webView.load(URLRequest(url: MacVaultPrefs.shared.serverURL))
+        // Clear stale HTTP disk/memory cache on launch (keep cookies & localStorage intact so login persists)
+        WKWebsiteDataStore.default().removeData(
+            ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache],
+            modifiedSince: Date(timeIntervalSince1970: 0)
+        ) { [weak self] in
+            guard let self = self else { return }
+            let req = URLRequest(url: MacVaultPrefs.shared.serverURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+            self.webView.load(req)
+        }
     }
 
     private func setupStatusBar() {
@@ -759,7 +767,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
             monitor.stop()
             monitorStatusMenuItem?.title = "通知捕获：未开启"
         }
-        webView.load(URLRequest(url: MacVaultPrefs.shared.serverURL))
+        // Clear stale HTTP disk/memory cache on launch (keep cookies & localStorage intact so login persists)
+        WKWebsiteDataStore.default().removeData(
+            ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache],
+            modifiedSince: Date(timeIntervalSince1970: 0)
+        ) { [weak self] in
+            guard let self = self else { return }
+            let req = URLRequest(url: MacVaultPrefs.shared.serverURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+            self.webView.load(req)
+        }
     }
 
     // MARK: - JS Bridge (receives unread count & high-priority alerts from Web UI)
@@ -891,7 +907,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     }
 
     @objc private func reloadPage() {
-        webView.reload()
+        webView.reloadFromOrigin()
     }
 
     @objc private func openPreferences() {
