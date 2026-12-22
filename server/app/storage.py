@@ -28,6 +28,37 @@ INTENT_LABELS = {
     "ignore": "静默噪音",
 }
 
+NOTICE_TYPE_LABELS = {
+    "pickup": "取件码",
+    "parcel": "快递",
+    "meeting": "会议",
+    "travel": "出行",
+    "bill": "账单",
+    "chat": "消息",
+    "otp": "验证码",
+    "ad": "广告",
+    "dev_decision": "开发决策",
+    "dev_progress": "开发进度",
+    "system": "系统通知",
+    "memo": "备忘",
+}
+
+_CAT_TO_DEFAULT_NOTICE_TYPE = {
+    "pickup": "pickup",
+    "delivery": "parcel",
+    "order": "parcel",
+    "finance": "bill",
+    "schedule": "meeting",
+    "social": "chat",
+    "dev_blocked": "dev_decision",
+    "dev_done": "dev_progress",
+    "dev_doc": "memo",
+    "memo": "memo",
+    "note": "memo",
+    "noise": "ad",
+    "verification_or_ad": "ad",
+}
+
 CATEGORY_LABELS = {
     # Life domain
     "pickup": "取件 / 取餐码",
@@ -149,6 +180,7 @@ def init_db() -> None:
                     summary TEXT NOT NULL,
                     domain TEXT NOT NULL DEFAULT 'life',
                     category TEXT NOT NULL,
+                    notice_type TEXT NOT NULL DEFAULT '',
                     intent TEXT NOT NULL DEFAULT 'fyi',
                     importance TEXT NOT NULL,
                     is_noise INTEGER NOT NULL DEFAULT 0,
@@ -236,11 +268,14 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE items ADD COLUMN domain TEXT NOT NULL DEFAULT 'life'")
             if "intent" not in cols:
                 conn.execute("ALTER TABLE items ADD COLUMN intent TEXT NOT NULL DEFAULT 'fyi'")
+            if "notice_type" not in cols:
+                conn.execute("ALTER TABLE items ADD COLUMN notice_type TEXT NOT NULL DEFAULT ''")
 
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_group_key ON items(group_key);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_status ON items(status);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_domain ON items(domain);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_intent ON items(intent);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_items_notice_type ON items(notice_type);")
 
             # Backfill group_key for any legacy rows
             legacy_rows = conn.execute(
@@ -320,6 +355,7 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     has_image = bool(image_path and Path(image_path).exists())
     domain = (row["domain"] if "domain" in keys and row["domain"] else "life")
     intent = (row["intent"] if "intent" in keys and row["intent"] else "fyi")
+    notice_type = (row["notice_type"] if "notice_type" in keys and row["notice_type"] else "") or _CAT_TO_DEFAULT_NOTICE_TYPE.get(row["category"], "system")
     return {
         "id": row["id"],
         "source": source,
@@ -339,6 +375,8 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         "domain_label": DOMAIN_LABELS.get(domain, domain),
         "category": row["category"],
         "category_label": CATEGORY_LABELS.get(row["category"], row["category"]),
+        "notice_type": notice_type,
+        "notice_type_label": NOTICE_TYPE_LABELS.get(notice_type, notice_type),
         "intent": intent,
         "intent_label": INTENT_LABELS.get(intent, intent),
         "importance": row["importance"],
@@ -659,6 +697,7 @@ def finalize_item_extraction(
                     summary = ?,
                     domain = ?,
                     category = ?,
+                    notice_type = ?,
                     intent = ?,
                     importance = ?,
                     is_noise = ?,
@@ -681,6 +720,7 @@ def finalize_item_extraction(
                     extracted["summary"],
                     extracted.get("domain", "noise" if is_noise else "life"),
                     extracted["category"],
+                    extracted.get("notice_type") or _CAT_TO_DEFAULT_NOTICE_TYPE.get(extracted["category"], "system"),
                     extracted.get("intent", "ignore" if is_noise else "fyi"),
                     extracted["importance"],
                     1 if is_noise else 0,
@@ -868,12 +908,12 @@ def save_item(
                 """
                 INSERT INTO items (
                     id, content_hash, source, app_name, project_name, group_key, sender, input_title, raw_content,
-                    received_at, created_at, day_key, title, summary, domain, category, intent,
+                    received_at, created_at, day_key, title, summary, domain, category, notice_type, intent,
                     importance, is_noise, is_read, status, error_message,
                     key_points_json, action_items_json, completed_actions_json,
                     entities_json, tags_json, raw_path, image_path, md_path,
                     model, tokens_used
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     item_dict["id"],
@@ -892,6 +932,7 @@ def save_item(
                     item_dict["summary"],
                     extracted.get("domain", "noise" if item_dict["is_noise"] else "life"),
                     item_dict["category"],
+                    extracted.get("notice_type") or _CAT_TO_DEFAULT_NOTICE_TYPE.get(item_dict["category"], "system"),
                     extracted.get("intent", "ignore" if item_dict["is_noise"] else "fyi"),
                     item_dict["importance"],
                     1 if item_dict["is_noise"] else 0,
@@ -944,6 +985,10 @@ def update_item(item_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
             if category not in CATEGORY_LABELS:
                 category = cur["category"]
 
+            notice_type = str(updates.get("notice_type", cur["notice_type"])).strip().lower()
+            if notice_type not in NOTICE_TYPE_LABELS:
+                notice_type = cur["notice_type"]
+
             intent = str(updates.get("intent", cur["intent"])).strip().lower()
             if intent not in INTENT_LABELS:
                 intent = cur["intent"]
@@ -990,6 +1035,7 @@ def update_item(item_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
                     sender = ?,
                     domain = ?,
                     category = ?,
+                    notice_type = ?,
                     intent = ?,
                     importance = ?,
                     is_noise = ?,
@@ -1009,6 +1055,7 @@ def update_item(item_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
                     sender,
                     domain,
                     category,
+                    notice_type,
                     intent,
                     importance,
                     1 if is_noise else 0,
@@ -1052,6 +1099,7 @@ def _build_filter_clauses(
     q: str = "",
     domain: str = "",
     category: str = "",
+    notice_type: str = "",
     intent: str = "",
     source: str = "",
     importance: str = "",
@@ -1069,7 +1117,7 @@ def _build_filter_clauses(
     clauses: list[str] = []
     params: list[Any] = []
 
-    if not include_noise:
+    if not include_noise and notice_type not in ("otp", "ad"):
         clauses.append("is_noise = 0")
     if read_status == "unread":
         clauses.append("is_read = 0")
@@ -1084,6 +1132,9 @@ def _build_filter_clauses(
     if category:
         clauses.append("category = ?")
         params.append(category)
+    if notice_type:
+        clauses.append("notice_type = ?")
+        params.append(notice_type)
     if intent:
         clauses.append("intent = ?")
         params.append(intent)
@@ -1143,6 +1194,7 @@ def query_items(
     q: str = "",
     domain: str = "",
     category: str = "",
+    notice_type: str = "",
     intent: str = "",
     source: str = "",
     importance: str = "",
@@ -1163,6 +1215,7 @@ def query_items(
         q=q,
         domain=domain,
         category=category,
+        notice_type=notice_type,
         intent=intent,
         source=source,
         importance=importance,
@@ -1194,6 +1247,7 @@ def query_groups(
     q: str = "",
     domain: str = "",
     category: str = "",
+    notice_type: str = "",
     intent: str = "",
     source: str = "",
     importance: str = "",
@@ -1212,6 +1266,7 @@ def query_groups(
         q=q,
         domain=domain,
         category=category,
+        notice_type=notice_type,
         intent=intent,
         source=source,
         importance=importance,
@@ -1775,6 +1830,13 @@ def get_stats() -> dict[str, Any]:
                 "SELECT category, COUNT(*) AS cnt FROM items WHERE is_noise = 0 GROUP BY category"
             ).fetchall()
         }
+        by_notice_type = {
+            (r["notice_type"] or _CAT_TO_DEFAULT_NOTICE_TYPE.get(r["category"], "system")): 0
+            for r in conn.execute("SELECT DISTINCT notice_type, category FROM items").fetchall()
+        }
+        for r in conn.execute("SELECT notice_type, category, COUNT(*) AS cnt FROM items GROUP BY notice_type, category").fetchall():
+            nt = r["notice_type"] or _CAT_TO_DEFAULT_NOTICE_TYPE.get(r["category"], "system")
+            by_notice_type[nt] = by_notice_type.get(nt, 0) + int(r["cnt"] or 0)
         by_src = {
             r["source"]: r["cnt"]
             for r in conn.execute(
@@ -1819,6 +1881,7 @@ def get_stats() -> dict[str, Any]:
             "pending_todos": int(pending_todos),
             "total_tokens": int(tokens),
             "by_category": by_cat,
+            "by_notice_type": by_notice_type,
             "by_source": by_src,
             "latest_unread_high": dict(latest_alert) if latest_alert else None,
             "latest_unread_alert": dict(latest_alert) if latest_alert else None,

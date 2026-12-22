@@ -12,6 +12,20 @@ from .config import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
 
 VALID_DOMAINS = {"life", "dev", "noise"}
 VALID_INTENTS = {"act_now", "fyi", "ignore"}
+VALID_NOTICE_TYPES = {
+    "pickup",
+    "parcel",
+    "meeting",
+    "travel",
+    "bill",
+    "chat",
+    "otp",
+    "ad",
+    "dev_decision",
+    "dev_progress",
+    "system",
+    "memo",
+}
 VALID_CATEGORIES = {
     # Life
     "pickup",
@@ -85,6 +99,7 @@ SYSTEM_PROMPT = """你是一个严谨、聪明的个人信息分类与提取管�
   "project_name": "仅当 domain='dev' 时提取具体开发项目或仓库名（如 notify-vault、xinfer、vlike）；生活类软件必须返回空字符串",
   "domain": "life | dev | noise",
   "category": "pickup | delivery | finance | schedule | social | memo | dev_blocked | dev_done | dev_doc | noise",
+  "notice_type": "精准通知种类（12选1）：pickup(取件码/取餐码) | parcel(快递物流/订单) | meeting(会议邀请/提醒) | travel(机票/高铁/打车/酒店出行) | bill(账单/扣款/入账/缴费) | chat(真人好友/群聊/邮件消息) | otp(一次性登录/支付验证码) | ad(营销广告/福利/导航语音包等伪装广告) | dev_decision(AI或开发卡住等你决策/输入) | dev_progress(开发任务完成/推送/部署进度) | system(系统/账号安全/App普通状态通知) | memo(个人备忘/技术方案/学习笔记)",
   "intent": "act_now | fyi | ignore",
   "importance": "high | medium | low",
   "is_noise": false,
@@ -191,6 +206,29 @@ def _normalize_result(raw: dict[str, Any], fallback_title: str, fallback_summary
         "links": _as_str_list(raw_entities.get("links")),
     }
 
+    notice_type = str(raw.get("notice_type", "")).strip().lower()
+    if notice_type not in VALID_NOTICE_TYPES:
+        fallback_nt = {
+            "pickup": "pickup",
+            "delivery": "parcel",
+            "order": "parcel",
+            "finance": "bill",
+            "schedule": "meeting",
+            "social": "chat",
+            "dev_blocked": "dev_decision",
+            "dev_done": "dev_progress",
+            "dev_doc": "memo",
+            "memo": "memo",
+            "noise": "ad",
+        }
+        notice_type = fallback_nt.get(category, "system")
+    if notice_type in ("otp", "ad"):
+        is_noise = True
+        domain = "noise"
+        category = "noise"
+        intent = "ignore"
+        importance = "low"
+
     source_app = str(raw.get("source_app", "")).strip()[:60]
     sender_val = str(raw.get("sender", "")).strip()[:80]
     canonical_entity = str(raw.get("canonical_entity", "")).strip()[:64]
@@ -208,6 +246,7 @@ def _normalize_result(raw: dict[str, Any], fallback_title: str, fallback_summary
         "project_name": project_name,
         "domain": domain,
         "category": category,
+        "notice_type": notice_type,
         "intent": intent,
         "importance": importance,
         "is_noise": is_noise,

@@ -775,6 +775,24 @@
           </div>
         </div>
         <div class="flt-row">
+          <div class="flt-lbl">通知种类（AI 自动识别）</div>
+          <div class="flt-pills" id="ntPills">
+            <span class="flt-pill active" data-nt="" onclick="setNoticeType('')">全部</span>
+            <span class="flt-pill" data-nt="pickup" onclick="setNoticeType('pickup')">📦 取件码</span>
+            <span class="flt-pill" data-nt="parcel" onclick="setNoticeType('parcel')">🚚 快递</span>
+            <span class="flt-pill" data-nt="meeting" onclick="setNoticeType('meeting')">📅 会议</span>
+            <span class="flt-pill" data-nt="travel" onclick="setNoticeType('travel')">✈️ 出行</span>
+            <span class="flt-pill" data-nt="bill" onclick="setNoticeType('bill')">💳 账单</span>
+            <span class="flt-pill" data-nt="chat" onclick="setNoticeType('chat')">💬 消息</span>
+            <span class="flt-pill" data-nt="otp" onclick="setNoticeType('otp')">🔐 验证码</span>
+            <span class="flt-pill" data-nt="ad" onclick="setNoticeType('ad')">📢 广告</span>
+            <span class="flt-pill" data-nt="dev_decision" onclick="setNoticeType('dev_decision')">🚨 开发决策</span>
+            <span class="flt-pill" data-nt="dev_progress" onclick="setNoticeType('dev_progress')">✅ 开发进度</span>
+            <span class="flt-pill" data-nt="system" onclick="setNoticeType('system')">🔔 系统通知</span>
+            <span class="flt-pill" data-nt="memo" onclick="setNoticeType('memo')">📝 备忘</span>
+          </div>
+        </div>
+        <div class="flt-row">
           <div class="flt-lbl">内容分类</div>
           <div class="flt-pills" id="catPills">
             <span class="flt-pill active" data-cat="" onclick="setCat('')">全部</span>
@@ -1030,6 +1048,23 @@
             <option value="noise">验证码 / 广告噪音</option>
           </select>
         </div>
+        <div class="form-row">
+          <label>通知种类</label>
+          <select id="editNoticeType">
+            <option value="pickup">📦 取件码</option>
+            <option value="parcel">🚚 快递</option>
+            <option value="meeting">📅 会议</option>
+            <option value="travel">✈️ 出行</option>
+            <option value="bill">💳 账单</option>
+            <option value="chat">💬 消息</option>
+            <option value="otp">🔐 验证码</option>
+            <option value="ad">📢 广告</option>
+            <option value="dev_decision">🚨 开发决策</option>
+            <option value="dev_progress">✅ 开发进度</option>
+            <option value="system">🔔 系统通知</option>
+            <option value="memo">📝 备忘</option>
+          </select>
+        </div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
         <div class="form-row"><label>发件人</label><input id="editSender" /></div>
@@ -1178,7 +1213,27 @@ let lastWebAlertId = '';
 let pollTimer = null;
 let searchTimer = null;
 let loggedUser = '';
-let fltState = { domain: '', category: '', read_status: '', importance: '', status: '', has_todos: false, date_from: '', date_to: '' };
+let fltState = { domain: '', category: '', notice_type: '', read_status: '', importance: '', status: '', has_todos: false, date_from: '', date_to: '' };
+
+const NOTICE_TYPE_META = {
+  pickup:       { icon: '📦', label: '取件码',   bg: '#e6f8ee', fg: '#06ad56' },
+  parcel:       { icon: '🚚', label: '快递',     bg: '#f0fdfa', fg: '#0f766e' },
+  meeting:      { icon: '📅', label: '会议',     bg: '#eef2ff', fg: '#4f46e5' },
+  travel:       { icon: '✈️', label: '出行',     bg: '#e0f2fe', fg: '#0284c7' },
+  bill:         { icon: '💳', label: '账单',     bg: '#fffbeb', fg: '#b45309' },
+  chat:         { icon: '💬', label: '消息',     bg: '#eff6ff', fg: '#2563eb' },
+  otp:          { icon: '🔐', label: '验证码',   bg: '#f3f4f6', fg: '#4b5563' },
+  ad:           { icon: '📢', label: '广告',     bg: '#fff1f2', fg: '#be123c' },
+  dev_decision: { icon: '🚨', label: '开发决策', bg: '#fef2f2', fg: '#dc2626' },
+  dev_progress: { icon: '✅', label: '开发进度', bg: '#f1f5f9', fg: '#475569' },
+  system:       { icon: '🔔', label: '系统通知', bg: '#f3f4f6', fg: '#374151' },
+  memo:         { icon: '📝', label: '备忘',     bg: '#f5f3ff', fg: '#7c3aed' },
+};
+
+function renderNoticeTypeChip(nt, fallbackLabel) {
+  const m = NOTICE_TYPE_META[nt] || { icon: '🔔', label: fallbackLabel || nt || '通知', bg: '#f3f4f6', fg: '#374151' };
+  return `<span class="chip" style="background:${m.bg};color:${m.fg};font-weight:600">${m.icon} ${esc(m.label)}</span>`;
+}
 
 function toast(msg) {
   const el = $('toast');
@@ -1491,14 +1546,14 @@ async function loadMeDashboard() {
     else if (Notification.permission === 'granted') notifStatus = '已开启';
     else if (Notification.permission === 'denied') notifStatus = '已拒绝';
 
-    const byCat = st.by_category || {};
-    const catEntries = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
-    const catPillsHtml = catEntries.length
-      ? catEntries.map(([k, cnt]) => {
-          const lbl = cachedCatLabels[k] || k;
-          return `<span class="chip" style="cursor:pointer" onclick="jumpToCategory('${esc(k)}')">${esc(lbl)} <b>${cnt}</b></span>`;
+    const byNt = st.by_notice_type || {};
+    const ntEntries = Object.entries(byNt).filter(([, cnt]) => cnt > 0).sort((a, b) => b[1] - a[1]);
+    const ntPillsHtml = ntEntries.length
+      ? ntEntries.map(([k, cnt]) => {
+          const m = NOTICE_TYPE_META[k] || { icon: '🔔', label: k };
+          return `<span class="chip" style="cursor:pointer" onclick="jumpToNoticeType('${esc(k)}')">${m.icon} ${esc(m.label)} <b>${cnt}</b></span>`;
         }).join('')
-      : '<span style="font-size:12.5px;color:var(--muted)">暂无分类统计</span>';
+      : '<span style="font-size:12.5px;color:var(--muted)">暂无统计</span>';
 
     const avText = loggedUser ? loggedUser.slice(-2) : 'V';
     pane.innerHTML = `
@@ -1537,8 +1592,8 @@ async function loadMeDashboard() {
       </div>
 
       <div class="me-card">
-        <div class="me-card-title">📊 分类分布（点击直达筛选） · 累计 AI 消耗 ${(totalTokens / 1000).toFixed(1)}k tokens</div>
-        <div class="me-dist-pills">${catPillsHtml}</div>
+        <div class="me-card-title">📊 通知种类分布（点击直达筛选） · 累计 AI 消耗 ${(totalTokens / 1000).toFixed(1)}k tokens</div>
+        <div class="me-dist-pills">${ntPillsHtml}</div>
       </div>
 
       <div class="me-group">
@@ -1597,6 +1652,11 @@ function jumpToCategory(cat) {
   setCat(cat);
 }
 
+function jumpToNoticeType(nt) {
+  switchView('inbox');
+  setNoticeType(nt);
+}
+
 async function markAllReadFromMe() {
   await api('/api/items/mark-read', {
     method: 'POST',
@@ -1653,6 +1713,12 @@ function setDomain(dom) {
   applyFilters();
 }
 
+function setNoticeType(nt) {
+  fltState.notice_type = nt;
+  document.querySelectorAll('#ntPills .flt-pill').forEach(el => el.classList.toggle('active', el.dataset.nt === nt));
+  applyFilters();
+}
+
 function setCat(cat) {
   fltState.category = cat;
   document.querySelectorAll('#catPills .flt-pill').forEach(el => el.classList.toggle('active', el.dataset.cat === cat));
@@ -1664,9 +1730,10 @@ function resetFilters() {
   $('srcFilter').value = '';
   $('impFilter').value = '';
   $('noiseFilter').checked = false;
-  fltState = { domain: '', category: '', read_status: '', importance: '', status: '', has_todos: false, date_from: '', date_to: '' };
+  fltState = { domain: '', category: '', notice_type: '', read_status: '', importance: '', status: '', has_todos: false, date_from: '', date_to: '' };
   $('dateFrom').value = ''; $('dateTo').value = '';
   document.querySelectorAll('#domainStrip .qchip').forEach(el => el.classList.toggle('active', el.dataset.dom === ''));
+  document.querySelectorAll('#ntPills .flt-pill').forEach(el => el.classList.toggle('active', el.dataset.nt === ''));
   document.querySelectorAll('#catPills .flt-pill').forEach(el => el.classList.toggle('active', el.dataset.cat === ''));
   document.querySelectorAll('#timePills .flt-pill').forEach(el => el.classList.toggle('active', el.dataset.days === 'all'));
   document.querySelectorAll('#quickStrip .qchip').forEach(el => el.classList.toggle('active', el.dataset.q === 'all'));
@@ -1680,6 +1747,7 @@ function buildFilterParams() {
   const imp = $('impFilter').value || fltState.importance;
   if (q) p.set('q', q);
   if (fltState.domain) p.set('domain', fltState.domain);
+  if (fltState.notice_type) p.set('notice_type', fltState.notice_type);
   if (fltState.category) p.set('category', fltState.category);
   if (src) p.set('source', src);
   if (imp) p.set('importance', imp);
@@ -2009,8 +2077,8 @@ function renderItems() {
         </div>
         ${statusBanner}
         <div class="chips">
+          ${renderNoticeTypeChip(it.notice_type, it.notice_type_label)}
           ${it.domain === 'life' ? '<span class="chip" style="background:#e6f8ee;color:#06ad56">🏠 生活</span>' : (it.domain === 'dev' ? '<span class="chip" style="background:#eef2ff;color:#4f46e5">🤖 开发</span>' : '')}
-          <span class="chip">${esc(it.category_label)}</span>
           <span class="chip ${esc(it.importance)}">${it.importance === 'high' ? '高优先' : (it.importance === 'medium' ? '中' : '低')}</span>
           ${it.project_name ? `<span class="chip proj">项目: ${esc(it.project_name)}</span>` : ''}
           ${(it.category === 'pickup' || it.category === 'dev_blocked') ? `<button class="chip" style="cursor:pointer;border:1px solid ${it.is_handled ? '#d1d5db' : '#86efac'};background:${it.is_handled ? '#f3f4f6' : '#ecfdf5'};color:${it.is_handled ? '#6b7280' : '#06ad56'};font-weight:600" onclick="event.stopPropagation();toggleInboxHandled('${esc(it.id)}', ${!it.is_handled})">${it.category === 'pickup' ? (it.is_handled ? '✓ 已取件' : '标为已取') : (it.is_handled ? '✓ 已处理' : '标已处理')}</button>` : ''}
@@ -2118,6 +2186,7 @@ function openEditModal(id) {
   $('editSender').value = it.sender || '';
   $('editDomain').value = it.domain || 'life';
   $('editCat').value = it.category || 'memo';
+  $('editNoticeType').value = it.notice_type || 'system';
   $('editIntent').value = it.intent || 'fyi';
   $('editImp').value = it.importance || 'medium';
   $('editHandled').checked = Boolean(it.is_handled);
@@ -2141,6 +2210,7 @@ async function saveEditItem() {
       sender: $('editSender').value.trim(),
       domain: $('editDomain').value,
       category: $('editCat').value,
+      notice_type: $('editNoticeType').value,
       intent: $('editIntent').value,
       importance: $('editImp').value,
       is_handled: $('editHandled').checked,
