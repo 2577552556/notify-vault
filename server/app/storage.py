@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import re
 import sqlite3
 import threading
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -188,6 +190,25 @@ def init_db() -> None:
                 );
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS entities (
+                    id TEXT PRIMARY KEY,
+                    canonical_name TEXT UNIQUE NOT NULL,
+                    entity_type TEXT NOT NULL DEFAULT 'person',
+                    aliases_json TEXT NOT NULL DEFAULT '[]',
+                    domain TEXT NOT NULL DEFAULT 'life',
+                    mention_count INTEGER NOT NULL DEFAULT 1,
+                    first_seen_at TEXT NOT NULL,
+                    last_seen_at TEXT NOT NULL,
+                    ttl_days REAL NOT NULL DEFAULT 14.0,
+                    expires_at TEXT NOT NULL,
+                    pinned INTEGER NOT NULL DEFAULT 0
+                );
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_entities_expires ON entities(expires_at ASC);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_entities_last_seen ON entities(last_seen_at DESC);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_created ON items(created_at DESC);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_day ON items(day_key);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_category ON items(category);")
@@ -604,9 +625,27 @@ def finalize_item_extraction(
             final_app = app_name or existing["app_name"] or extracted.get("source_app") or ""
             final_project = project_name or existing["project_name"] or extracted.get("project_name") or ""
             final_sender = sender or existing["sender"] or extracted.get("sender") or ""
-            final_group = compute_group_key(final_app, final_project, final_sender, existing["source"])
+            raw_group = compute_group_key(final_app, final_project, final_sender, existing["source"])
 
             is_noise = bool(extracted["is_noise"])
+            final_domain = extracted.get("domain", "noise" if is_noise else "life")
+            if not is_noise:
+                canonical_hint = (extracted.get("canonical_entity") or "").strip()
+                ent_type = (extracted.get("entity_type") or "").strip().lower()
+                if not ent_type:
+                    ent_type = "project" if final_project else ("person" if final_sender and not final_app else "app")
+                aliases_in = [x for x in (canonical_hint, raw_group, final_sender) if x]
+                candidate = canonical_hint or raw_group
+                resolved_ent = _resolve_entity_locked(
+                    conn,
+                    candidate_name=candidate,
+                    aliases=aliases_in,
+                    entity_type=ent_type,
+                    domain=final_domain,
+                )
+                final_group = resolved_ent["canonical_name"] if resolved_ent else raw_group
+            else:
+                final_group = raw_group
             md_path = existing["md_path"]
 
             conn.execute(
@@ -1944,5 +1983,338 @@ def clear_chat_history(group_key: str) -> int:
             cur = conn.execute("DELETE FROM chat_messages WHERE group_key = ?", (gk,))
             conn.commit()
             return int(cur.rowcount)
+        finally:
+            conn.close()
+
+
+# MARK: - Entity Registry & Adaptive TTL Decay
+
+VALID_ENTITY_TYPES = {"person", "org", "project", "app", "other"}
+_GENERIC_ENTITY_NAMES = {"其他项目", "其他", "iPhone 通知", "Mac 通知", "信息/短信", "邮件", "备忘录", "截图/图片", "剪贴板"}
+
+
+def compute_entity_ttl_days(mention_count: int) -> float:
+    """More frequent entities live longer: 1->14d, 2->28d, 4->42d, 8->56d, capped at 365d."""
+    n = max(1, int(mention_count))
+    return min(365.0, round(14.0 * (1.0 + math.log2(n)), 1))
+
+
+def _norm_entity_key(name: str) -> str:
+    return re.sub(r"[\s·\-_/()（）]+", "", (name or "").strip()).lower()
+
+
+def _entity_segments(name: str) -> list[str]:
+    return [p.strip().lower() for p in re.split(r"[\s·\-_/()（）]+", (name or "").strip()) if len(p.strip()) >= 2]
+
+
+def _entity_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    now = datetime.now(LOCAL_TZ)
+    exp_str = row["expires_at"] or ""
+    days_left = 0.0
+    try:
+        exp_dt = datetime.strptime(exp_str, "%Y-%m-%d %H:%M:%S").replace(tzinfo=LOCAL_TZ)
+        days_left = round((exp_dt - now).total_seconds() / 86400.0, 1)
+    except Exception:
+        days_left = float(row["ttl_days"] or 14.0)
+    return {
+        "id": row["id"],
+        "canonical_name": row["canonical_name"],
+        "entity_type": row["entity_type"],
+        "aliases": json.loads(row["aliases_json"] or "[]"),
+        "domain": row["domain"],
+        "mention_count": int(row["mention_count"] or 1),
+        "first_seen_at": row["first_seen_at"],
+        "last_seen_at": row["last_seen_at"],
+        "ttl_days": float(row["ttl_days"] or 14.0),
+        "expires_at": exp_str,
+        "days_left": days_left,
+        "pinned": bool(row["pinned"]),
+    }
+
+
+def _names_match_same_entity(a: str, b: str, a_type: str, b_type: str) -> bool:
+    na, nb = _norm_entity_key(a), _norm_entity_key(b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    # For person / org / project, match if one name is an exact whitespace/delimiter segment of the other
+    # e.g., "李方雨" matches "富邦华一 李方雨"
+    if a_type in ("person", "other") or b_type in ("person", "other"):
+        segs_a = _entity_segments(a)
+        segs_b = _entity_segments(b)
+        if len(segs_a) == 1 and len(segs_a[0]) >= 2 and segs_a[0] in segs_b:
+            return True
+        if len(segs_b) == 1 and len(segs_b[0]) >= 2 and segs_b[0] in segs_a:
+            return True
+    return False
+
+
+def _resolve_entity_locked(
+    conn: sqlite3.Connection,
+    *,
+    candidate_name: str,
+    aliases: list[str] | None = None,
+    entity_type: str = "person",
+    domain: str = "life",
+    seen_at: datetime | None = None,
+) -> dict[str, Any] | None:
+    cand = (candidate_name or "").strip()[:64]
+    if not cand or cand in _GENERIC_ENTITY_NAMES:
+        return None
+    etype = entity_type if entity_type in VALID_ENTITY_TYPES else "other"
+    dom = domain if domain in ("life", "dev") else "life"
+    now = seen_at or datetime.now(LOCAL_TZ)
+    now_str = now.strftime("%Y-%m-%d %H:%M:%S")
+
+    all_incoming = []
+    for nm in [cand, *(aliases or [])]:
+        s = (nm or "").strip()[:64]
+        if s and s not in _GENERIC_ENTITY_NAMES and s not in all_incoming:
+            all_incoming.append(s)
+
+    rows = conn.execute("SELECT * FROM entities ORDER BY mention_count DESC, last_seen_at DESC").fetchall()
+    matched_row: sqlite3.Row | None = None
+    for r in rows:
+        existing_names = [r["canonical_name"], *(json.loads(r["aliases_json"] or "[]"))]
+        for inc in all_incoming:
+            if any(_names_match_same_entity(inc, ex, etype, r["entity_type"]) for ex in existing_names):
+                matched_row = r
+                break
+        if matched_row is not None:
+            break
+
+    if matched_row is not None:
+        old_canonical = matched_row["canonical_name"]
+        existing_aliases: list[str] = json.loads(matched_row["aliases_json"] or "[]")
+        merged_names = [old_canonical]
+        for nm in existing_aliases + all_incoming:
+            if nm and nm not in merged_names:
+                merged_names.append(nm)
+
+        # Prefer the richer / more descriptive name when one contains the other (e.g. "富邦华一 李方雨" > "李方雨")
+        new_canonical = old_canonical
+        if not bool(matched_row["pinned"]):
+            for nm in all_incoming:
+                if len(nm) > len(new_canonical) and _names_match_same_entity(new_canonical, nm, matched_row["entity_type"], etype):
+                    new_canonical = nm
+
+        new_aliases = [nm for nm in merged_names if nm != new_canonical][:24]
+        new_count = int(matched_row["mention_count"] or 1) + 1
+        new_ttl = compute_entity_ttl_days(new_count)
+        new_exp = (now + timedelta(days=new_ttl)).strftime("%Y-%m-%d %H:%M:%S")
+
+        conn.execute(
+            """
+            UPDATE entities SET
+                canonical_name = ?,
+                aliases_json = ?,
+                mention_count = ?,
+                last_seen_at = ?,
+                ttl_days = ?,
+                expires_at = ?
+            WHERE id = ?
+            """,
+            (
+                new_canonical,
+                json.dumps(new_aliases, ensure_ascii=False),
+                new_count,
+                now_str,
+                new_ttl,
+                new_exp,
+                matched_row["id"],
+            ),
+        )
+        # Retroactively unify historical items & chat threads under new_canonical
+        names_to_rewrite = [nm for nm in [old_canonical, *new_aliases] if nm != new_canonical]
+        if names_to_rewrite:
+            ph = ",".join("?" for _ in names_to_rewrite)
+            conn.execute(
+                f"UPDATE items SET group_key = ? WHERE group_key IN ({ph})",
+                [new_canonical, *names_to_rewrite],
+            )
+            conn.execute(
+                f"UPDATE chat_messages SET group_key = ? WHERE group_key IN ({ph})",
+                [new_canonical, *names_to_rewrite],
+            )
+        updated = conn.execute("SELECT * FROM entities WHERE id = ?", (matched_row["id"],)).fetchone()
+        return _entity_row_to_dict(updated)
+
+    # Create new entity
+    ent_id = f"ent-{uuid.uuid4().hex[:10]}"
+    init_ttl = compute_entity_ttl_days(1)
+    init_exp = (now + timedelta(days=init_ttl)).strftime("%Y-%m-%d %H:%M:%S")
+    init_aliases = [nm for nm in all_incoming if nm != cand][:24]
+    conn.execute(
+        """
+        INSERT INTO entities (
+            id, canonical_name, entity_type, aliases_json, domain,
+            mention_count, first_seen_at, last_seen_at, ttl_days, expires_at, pinned
+        ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 0)
+        """,
+        (
+            ent_id,
+            cand,
+            etype,
+            json.dumps(init_aliases, ensure_ascii=False),
+            dom,
+            now_str,
+            now_str,
+            init_ttl,
+            init_exp,
+        ),
+    )
+    created = conn.execute("SELECT * FROM entities WHERE id = ?", (ent_id,)).fetchone()
+    return _entity_row_to_dict(created)
+
+
+def list_active_entities(*, limit: int = 80) -> list[dict[str, Any]]:
+    conn = _get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT * FROM entities
+            ORDER BY pinned DESC, mention_count DESC, last_seen_at DESC
+            LIMIT ?
+            """,
+            (max(1, min(int(limit), 300)),),
+        ).fetchall()
+        return [_entity_row_to_dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def format_entities_for_prompt(*, limit: int = 50) -> str:
+    ents = list_active_entities(limit=limit)
+    if not ents:
+        return ""
+    lines = []
+    for e in ents:
+        alias_part = f"（别名：{'、'.join(e['aliases'][:6])}）" if e["aliases"] else ""
+        lines.append(f"- {e['canonical_name']} [{e['entity_type']}/{e['domain']}]{alias_part}")
+    return "\n".join(lines)
+
+
+def merge_entities(source_id: str, target_id: str) -> dict[str, Any] | None:
+    if not source_id or not target_id or source_id == target_id:
+        return None
+    with _WRITE_LOCK:
+        conn = _get_conn()
+        try:
+            src = conn.execute("SELECT * FROM entities WHERE id = ?", (source_id,)).fetchone()
+            tgt = conn.execute("SELECT * FROM entities WHERE id = ?", (target_id,)).fetchone()
+            if not src or not tgt:
+                return None
+
+            canonical = tgt["canonical_name"]
+            aliases = list(json.loads(tgt["aliases_json"] or "[]"))
+            for nm in [src["canonical_name"], *json.loads(src["aliases_json"] or "[]")]:
+                if nm and nm != canonical and nm not in aliases:
+                    aliases.append(nm)
+
+            total_mentions = int(tgt["mention_count"] or 1) + int(src["mention_count"] or 1)
+            new_ttl = compute_entity_ttl_days(total_mentions)
+            now = datetime.now(LOCAL_TZ)
+            now_str = now.strftime("%Y-%m-%d %H:%M:%S")
+            new_exp = (now + timedelta(days=new_ttl)).strftime("%Y-%m-%d %H:%M:%S")
+            pinned = 1 if (tgt["pinned"] or src["pinned"]) else 0
+
+            conn.execute(
+                """
+                UPDATE entities SET
+                    aliases_json = ?,
+                    mention_count = ?,
+                    last_seen_at = ?,
+                    ttl_days = ?,
+                    expires_at = ?,
+                    pinned = ?
+                WHERE id = ?
+                """,
+                (json.dumps(aliases[:30], ensure_ascii=False), total_mentions, now_str, new_ttl, new_exp, pinned, target_id),
+            )
+            conn.execute("DELETE FROM entities WHERE id = ?", (source_id,))
+
+            rewrites = [src["canonical_name"], *json.loads(src["aliases_json"] or "[]")]
+            rewrites = [x for x in rewrites if x and x != canonical]
+            if rewrites:
+                ph = ",".join("?" for _ in rewrites)
+                conn.execute(f"UPDATE items SET group_key = ? WHERE group_key IN ({ph})", [canonical, *rewrites])
+                conn.execute(f"UPDATE chat_messages SET group_key = ? WHERE group_key IN ({ph})", [canonical, *rewrites])
+
+            conn.commit()
+            updated = conn.execute("SELECT * FROM entities WHERE id = ?", (target_id,)).fetchone()
+            return _entity_row_to_dict(updated) if updated else None
+        finally:
+            conn.close()
+
+
+def set_entity_pinned(entity_id: str, pinned: bool) -> dict[str, Any] | None:
+    with _WRITE_LOCK:
+        conn = _get_conn()
+        try:
+            cur = conn.execute("UPDATE entities SET pinned = ? WHERE id = ?", (1 if pinned else 0, entity_id))
+            if cur.rowcount == 0:
+                return None
+            conn.commit()
+            row = conn.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
+            return _entity_row_to_dict(row) if row else None
+        finally:
+            conn.close()
+
+
+def cleanup_expired_entities() -> int:
+    """Remove expired, non-pinned entities from the active entity registry (preserves archived items)."""
+    now_str = datetime.now(LOCAL_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    with _WRITE_LOCK:
+        conn = _get_conn()
+        try:
+            cur = conn.execute(
+                "DELETE FROM entities WHERE pinned = 0 AND expires_at < ?",
+                (now_str,),
+            )
+            conn.commit()
+            return int(cur.rowcount)
+        finally:
+            conn.close()
+
+
+def bootstrap_entities_from_items() -> dict[str, int]:
+    """Seed entity registry from existing non-noise items and auto-unify split aliases."""
+    with _WRITE_LOCK:
+        conn = _get_conn()
+        try:
+            rows = conn.execute(
+                """
+                SELECT id, group_key, app_name, project_name, sender, domain, created_at
+                FROM items
+                WHERE is_noise = 0 AND status = 'ready'
+                ORDER BY created_at ASC
+                """
+            ).fetchall()
+            processed = 0
+            for r in rows:
+                gk = (r["group_key"] or "").strip()
+                if not gk or gk in _GENERIC_ENTITY_NAMES:
+                    continue
+                etype = "project" if (r["project_name"] or "").strip() else (
+                    "person" if (r["sender"] or "").strip() and not (r["app_name"] or "").strip() else "app"
+                )
+                seen_dt = None
+                try:
+                    seen_dt = datetime.strptime(r["created_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=LOCAL_TZ)
+                except Exception:
+                    seen_dt = None
+                _resolve_entity_locked(
+                    conn,
+                    candidate_name=gk,
+                    aliases=[x for x in [r["sender"]] if x],
+                    entity_type=etype,
+                    domain=r["domain"] or "life",
+                    seen_at=seen_dt,
+                )
+                processed += 1
+            conn.commit()
+            total_entities = conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
+            return {"processed_items": processed, "entities_count": int(total_entities)}
         finally:
             conn.close()

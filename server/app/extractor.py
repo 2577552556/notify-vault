@@ -80,6 +80,8 @@ SYSTEM_PROMPT = """你是一个严谨、聪明的个人信息分类与提取管�
   "summary": "1-2句话提炼的核心关键信息",
   "source_app": "来源软件或平台名称（如微信、支付宝、信息、丰巢、Antigravity等；无法判断则空字符串）",
   "sender": "发件人/联系人/发送方机构或号码（如人名、菜鸟驿站、丰巢、10086等；无法判断则空字符串）",
+  "canonical_entity": "本条信息对应的核心实体规范名（人名/机构/软件或开发项目，如「富邦华一 李方雨」或「Antigravity · notify-vault」；若下方给出了已知活跃实体且明显是同一人/同一项目，必须严格复用已有规范名，切勿拆成两个名称）",
+  "entity_type": "person | org | project | app | other",
   "project_name": "仅当 domain='dev' 时提取具体开发项目或仓库名（如 notify-vault、xinfer、vlike）；生活类软件必须返回空字符串",
   "domain": "life | dev | noise",
   "category": "pickup | delivery | finance | schedule | social | memo | dev_blocked | dev_done | dev_doc | noise",
@@ -191,12 +193,18 @@ def _normalize_result(raw: dict[str, Any], fallback_title: str, fallback_summary
 
     source_app = str(raw.get("source_app", "")).strip()[:60]
     sender_val = str(raw.get("sender", "")).strip()[:80]
+    canonical_entity = str(raw.get("canonical_entity", "")).strip()[:64]
+    entity_type = str(raw.get("entity_type", "")).strip().lower()
+    if entity_type not in {"person", "org", "project", "app", "other"}:
+        entity_type = ""
     project_name = str(raw.get("project_name", "")).strip()[:48]
     return {
         "title": title,
         "summary": summary,
         "source_app": source_app,
         "sender": sender_val,
+        "canonical_entity": canonical_entity,
+        "entity_type": entity_type,
         "project_name": project_name,
         "domain": domain,
         "category": category,
@@ -221,6 +229,7 @@ async def extract_key_info(
     image_bytes: bytes | None = None,
     image_mime: str = "image/jpeg",
     custom_rules: str = "",
+    known_entities: str = "",
 ) -> tuple[dict[str, Any], int]:
     if not DEEPSEEK_API_KEY:
         raise RuntimeError("DEEPSEEK_API_KEY is not configured")
@@ -251,6 +260,11 @@ async def extract_key_info(
         user_content = user_text
 
     sys_prompt = SYSTEM_PROMPT
+    if known_entities and known_entities.strip():
+        sys_prompt += (
+            "\n\n=== 当前已知活跃实体（若新消息与以下实体为同一人/机构/项目，canonical_entity 必须严格复用已有规范名） ===\n"
+            + known_entities.strip()
+        )
     if custom_rules and custom_rules.strip():
         sys_prompt += (
             "\n\n=== 用户自定义分类偏好（优先级最高，请严格遵守） ===\n"

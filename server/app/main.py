@@ -30,6 +30,8 @@ from .storage import (
     INTENT_LABELS,
     SOURCE_LABELS,
     append_chat_message,
+    bootstrap_entities_from_items,
+    cleanup_expired_entities,
     clear_chat_history,
     compute_content_hash,
     create_pending_item,
@@ -37,17 +39,20 @@ from .storage import (
     fail_item_extraction,
     finalize_item_extraction,
     find_by_hash,
+    format_entities_for_prompt,
     get_ai_classification_rules,
     get_chat_history,
     get_item,
     get_items_by_ids,
     get_stats,
     init_db,
+    list_active_entities,
     list_items_for_reclassify,
     mark_all_read,
     mark_group_read,
     mark_items_handled,
     mark_items_read,
+    merge_entities,
     query_codes_and_schedules,
     query_groups,
     query_items,
@@ -56,6 +61,7 @@ from .storage import (
     read_daily_digest,
     save_item,
     set_ai_classification_rules,
+    set_entity_pinned,
     update_item,
 )
 
@@ -73,10 +79,25 @@ app = FastAPI(
 )
 
 
+async def _entity_cleanup_loop() -> None:
+    while True:
+        await asyncio.sleep(60 * 60 * 6)  # Every 6 hours
+        try:
+            removed = cleanup_expired_entities()
+            if removed:
+                logger.info("Periodic entity cleanup removed %d expired entities", removed)
+        except Exception as exc:
+            logger.warning("Periodic entity cleanup error: %s", exc)
+
+
 @app.on_event("startup")
-def _startup() -> None:
+async def _startup() -> None:
     init_db()
     init_auth()
+    cleanup_expired_entities()
+    task = asyncio.create_task(_entity_cleanup_loop())
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
 
 
 def _track_task(task: asyncio.Task[Any]) -> None:
@@ -228,6 +249,53 @@ async def api_set_classification_rules(request: Request, _: str = Depends(requir
     return {"ok": True, "rules": rules}
 
 
+@app.get("/api/entities")
+def api_list_entities(
+    limit: int = Query(default=100, ge=1, le=300),
+    _: str = Depends(require_user),
+) -> dict[str, Any]:
+    ents = list_active_entities(limit=limit)
+    return {"total": len(ents), "entities": ents}
+
+
+@app.post("/api/entities/merge")
+async def api_merge_entities(request: Request, _: str = Depends(require_user)) -> dict[str, Any]:
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="无效请求") from exc
+    src_id = str(body.get("source_id") or "").strip()
+    tgt_id = str(body.get("target_id") or "").strip()
+    merged = merge_entities(src_id, tgt_id)
+    if not merged:
+        raise HTTPException(status_code=400, detail="合并失败：请检查实体 ID 是否有效且不相同")
+    return {"ok": True, "entity": merged}
+
+
+@app.post("/api/entities/{entity_id}/pin")
+async def api_pin_entity(entity_id: str, request: Request, _: str = Depends(require_user)) -> dict[str, Any]:
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    pinned = bool(body.get("pinned", True))
+    ent = set_entity_pinned(entity_id, pinned)
+    if not ent:
+        raise HTTPException(status_code=404, detail="实体不存在")
+    return {"ok": True, "entity": ent}
+
+
+@app.post("/api/entities/cleanup")
+def api_cleanup_entities(_: str = Depends(require_user)) -> dict[str, Any]:
+    removed = cleanup_expired_entities()
+    return {"ok": True, "removed": removed}
+
+
+@app.post("/api/entities/bootstrap")
+def api_bootstrap_entities(_: str = Depends(require_user)) -> dict[str, Any]:
+    return {"ok": True, **bootstrap_entities_from_items()}
+
+
 @app.post("/api/items/reclassify")
 async def api_reclassify_items(request: Request, _: str = Depends(require_user)) -> dict[str, Any]:
     try:
@@ -263,6 +331,7 @@ async def api_reclassify_items(request: Request, _: str = Depends(require_user))
                     image_bytes=img_bytes,
                     image_mime=img_mime,
                     custom_rules=custom_rules,
+                    known_entities=format_entities_for_prompt(),
                 )
                 finalize_item_extraction(
                     it["id"],
@@ -349,6 +418,7 @@ async def _run_background_extraction(
                 image_bytes=image_bytes,
                 image_mime=image_mime,
                 custom_rules=get_ai_classification_rules(),
+                known_entities=format_entities_for_prompt(),
             )
             finalize_item_extraction(
                 item_id,
@@ -459,6 +529,7 @@ async def _process_one(
             image_bytes=image_bytes,
             image_mime=image_mime,
             custom_rules=get_ai_classification_rules(),
+            known_entities=format_entities_for_prompt(),
         )
         final_app = app_name or extracted.get("source_app") or ""
         final_project = project_name or extracted.get("project_name") or ""
