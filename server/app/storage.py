@@ -1184,6 +1184,124 @@ def update_item(item_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
             conn.close()
 
 
+_APP_CANONICAL_MAP: dict[str, str] = {
+    "微信": "微信",
+    "微信群聊": "微信",
+    "群聊": "微信",
+    "微信支付": "微信",
+    "wechat": "微信",
+    "企业微信": "企业微信",
+    "wecom": "企业微信",
+    "wxwork": "企业微信",
+    "信息": "信息",
+    "短信": "信息",
+    "messages": "信息",
+    "imessage": "信息",
+    "sms": "信息",
+    "美团": "美团",
+    "美团外卖": "美团",
+    "外卖平台": "美团",
+    "antigravity": "Antigravity",
+    "支付宝": "支付宝",
+    "alipay": "支付宝",
+    "电话": "电话",
+    "phone": "电话",
+    "邮件": "邮件",
+    "mail": "邮件",
+    "飞书": "飞书",
+    "feishu": "飞书",
+    "lark": "飞书",
+    "钉钉": "钉钉",
+    "dingtalk": "钉钉",
+    "apple": "Apple",
+}
+
+_GENERIC_APP_NAMES = {"", "通知", "iphone 通知", "mac 通知", "系统通知", "其他", "未知"}
+
+
+def _canonicalize_app_name(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    low = s.lower()
+    if low in _GENERIC_APP_NAMES:
+        return ""
+    return _APP_CANONICAL_MAP.get(low, s)
+
+
+def _build_group_to_app_map(conn: sqlite3.Connection) -> dict[str, str]:
+    """Infer dominant canonical app for each group_key from rows that have explicit app_name."""
+    rows = conn.execute(
+        """
+        SELECT group_key, app_name, COUNT(*) AS c
+        FROM items
+        WHERE is_noise = 0 AND TRIM(COALESCE(app_name, '')) != ''
+        GROUP BY group_key, app_name
+        ORDER BY c DESC
+        """
+    ).fetchall()
+    mapping: dict[str, str] = {}
+    for r in rows:
+        gk = (r["group_key"] or "").strip()
+        if not gk or gk in mapping:
+            continue
+        canon = _canonicalize_app_name(r["app_name"] or "")
+        if canon:
+            mapping[gk] = canon
+    return mapping
+
+
+def _resolve_app_bucket(
+    app_name: str,
+    group_key: str,
+    source: str,
+    gk_to_app: dict[str, str],
+) -> str:
+    canon = _canonicalize_app_name(app_name)
+    if canon:
+        return canon
+    gk = (group_key or "").strip()
+    if " · " in gk:
+        prefix = _canonicalize_app_name(gk.split(" · ", 1)[0])
+        if prefix:
+            return prefix
+    if gk in gk_to_app:
+        return gk_to_app[gk]
+    src = (source or "").strip().lower()
+    if src == "message":
+        return "信息"
+    if src == "email":
+        return "邮件"
+    if src in ("note", "clipboard", "screenshot"):
+        return "手动录入"
+    return "其他通知"
+
+
+def _sub_channel_label(app_bucket: str, group_key: str) -> str:
+    gk = (group_key or "").strip()
+    prefix = f"{app_bucket} · "
+    if gk.startswith(prefix) and len(gk) > len(prefix):
+        return gk[len(prefix):].strip()
+    return gk or app_bucket
+
+
+def _resolve_group_keys_for_app(conn: sqlite3.Connection, app_group: str) -> list[str]:
+    target = (app_group or "").strip()
+    if not target:
+        return []
+    gk_to_app = _build_group_to_app_map(conn)
+    rows = conn.execute(
+        "SELECT DISTINCT group_key, app_name, source FROM items WHERE is_noise = 0"
+    ).fetchall()
+    matched: set[str] = set()
+    for r in rows:
+        gk = r["group_key"] or "其他项目"
+        bucket = _resolve_app_bucket(r["app_name"] or "", gk, r["source"] or "", gk_to_app)
+        if bucket == target:
+            matched.add(gk)
+    return sorted(matched)
+
+
 def _build_filter_clauses(
     *,
     q: str = "",
@@ -1195,6 +1313,7 @@ def _build_filter_clauses(
     importance: str = "",
     app_name: str = "",
     group_key: str = "",
+    group_keys: list[str] | None = None,
     day_key: str = "",
     date_from: str = "",
     date_to: str = "",
@@ -1240,6 +1359,13 @@ def _build_filter_clauses(
     if group_key and group_key != "__ALL__":
         clauses.append("group_key = ?")
         params.append(group_key)
+    elif group_keys is not None:
+        if not group_keys:
+            clauses.append("1 = 0")
+        else:
+            ph = ",".join("?" for _ in group_keys)
+            clauses.append(f"group_key IN ({ph})")
+            params.extend(group_keys)
     if day_key:
         clauses.append("day_key = ?")
         params.append(day_key)
@@ -1290,6 +1416,7 @@ def query_items(
     importance: str = "",
     app_name: str = "",
     group_key: str = "",
+    app_group: str = "",
     day_key: str = "",
     date_from: str = "",
     date_to: str = "",
@@ -1301,27 +1428,31 @@ def query_items(
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[dict[str, Any]], int]:
-    where_sql, params = _build_filter_clauses(
-        q=q,
-        domain=domain,
-        category=category,
-        notice_type=notice_type,
-        intent=intent,
-        source=source,
-        importance=importance,
-        app_name=app_name,
-        group_key=group_key,
-        day_key=day_key,
-        date_from=date_from,
-        date_to=date_to,
-        include_noise=include_noise,
-        read_status=read_status,
-        status=status,
-        has_todos=has_todos,
-        has_codes=has_codes,
-    )
     conn = _get_conn()
     try:
+        resolved_gks: list[str] | None = None
+        if app_group and app_group != "__ALL__" and not (group_key and group_key != "__ALL__"):
+            resolved_gks = _resolve_group_keys_for_app(conn, app_group)
+        where_sql, params = _build_filter_clauses(
+            q=q,
+            domain=domain,
+            category=category,
+            notice_type=notice_type,
+            intent=intent,
+            source=source,
+            importance=importance,
+            app_name=app_name,
+            group_key=group_key,
+            group_keys=resolved_gks,
+            day_key=day_key,
+            date_from=date_from,
+            date_to=date_to,
+            include_noise=include_noise,
+            read_status=read_status,
+            status=status,
+            has_todos=has_todos,
+            has_codes=has_codes,
+        )
         total = conn.execute(f"SELECT COUNT(*) FROM items {where_sql}", params).fetchone()[0]
         rows = conn.execute(
             f"SELECT * FROM items {where_sql} ORDER BY created_at DESC LIMIT ? OFFSET ?",
@@ -1395,6 +1526,26 @@ def query_groups(
         latest_all_time = ""
         latest_all_preview = "汇总所有项目的关键信息"
 
+        gk_to_app = _build_group_to_app_map(conn)
+        # Also fetch dominant app_name + source per group_key in current filtered result
+        meta_rows = conn.execute(
+            f"""
+            SELECT group_key, app_name, source, COUNT(*) AS c
+            FROM items
+            {where_sql}
+            GROUP BY group_key, app_name, source
+            ORDER BY c DESC
+            """,
+            params,
+        ).fetchall()
+        gk_meta: dict[str, tuple[str, str]] = {}
+        for mr in meta_rows:
+            gk0 = mr["group_key"] or "其他项目"
+            if gk0 not in gk_meta:
+                gk_meta[gk0] = (mr["app_name"] or "", mr["source"] or "")
+
+        app_buckets: dict[str, dict[str, Any]] = {}
+
         for r in rows:
             gk = r["group_key"] or "其他项目"
             cnt = int(r["cnt"] or 0)
@@ -1418,10 +1569,16 @@ def query_groups(
                 latest_all_time = latest_t
                 latest_all_preview = preview or latest_all_preview
 
+            g_app_name, g_source = gk_meta.get(gk, ("", ""))
+            app_bucket = _resolve_app_bucket(g_app_name, gk, g_source, gk_to_app)
+            sub_label = _sub_channel_label(app_bucket, gk)
+
             groups.append(
                 {
                     "key": gk,
                     "name": gk,
+                    "app": app_bucket,
+                    "label": sub_label,
                     "count": cnt,
                     "unread_count": unread,
                     "high_count": high_cnt,
@@ -1430,6 +1587,46 @@ def query_groups(
                     "preview": preview,
                 }
             )
+
+            ab = app_buckets.get(app_bucket)
+            if ab is None:
+                ab = {
+                    "app": app_bucket,
+                    "count": 0,
+                    "unread_count": 0,
+                    "high_count": 0,
+                    "processing_count": 0,
+                    "latest_time": "",
+                    "preview": "",
+                    "sub_groups": [],
+                }
+                app_buckets[app_bucket] = ab
+            ab["count"] += cnt
+            ab["unread_count"] += unread
+            ab["high_count"] += high_cnt
+            ab["processing_count"] += proc_cnt
+            if latest_t >= ab["latest_time"]:
+                ab["latest_time"] = latest_t
+                if preview:
+                    ab["preview"] = preview
+            ab["sub_groups"].append(
+                {
+                    "key": gk,
+                    "label": sub_label,
+                    "count": cnt,
+                    "unread_count": unread,
+                    "latest_time": latest_t,
+                    "preview": preview,
+                }
+            )
+
+        app_groups = sorted(
+            app_buckets.values(),
+            key=lambda x: (x["latest_time"], x["count"]),
+            reverse=True,
+        )
+        for ab in app_groups:
+            ab["sub_groups"].sort(key=lambda s: (s["unread_count"] > 0, s["latest_time"], s["count"]), reverse=True)
 
         return {
             "total_items": total_items,
@@ -1443,6 +1640,7 @@ def query_groups(
                 "preview": latest_all_preview,
             },
             "groups": groups,
+            "app_groups": app_groups,
         }
     finally:
         conn.close()
@@ -2025,6 +2223,25 @@ def get_items_by_ids(item_ids: list[str]) -> list[dict[str, Any]]:
         return [_row_to_dict(r) for r in rows]
     finally:
         conn.close()
+
+
+def mark_app_group_read(app_group: str, is_read: bool = True) -> int:
+    val = 1 if is_read else 0
+    with _WRITE_LOCK:
+        conn = _get_conn()
+        try:
+            gks = _resolve_group_keys_for_app(conn, app_group)
+            if not gks:
+                return 0
+            ph = ",".join("?" for _ in gks)
+            cur = conn.execute(
+                f"UPDATE items SET is_read = ? WHERE group_key IN ({ph})",
+                [val, *gks],
+            )
+            conn.commit()
+            return int(cur.rowcount)
+        finally:
+            conn.close()
 
 
 def mark_items_read(item_ids: list[str], is_read: bool = True) -> int:

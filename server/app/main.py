@@ -53,6 +53,7 @@ from .storage import (
     list_items_for_reclassify,
     mark_all_handled,
     mark_all_read,
+    mark_app_group_read,
     mark_group_read,
     mark_items_handled,
     mark_items_read,
@@ -834,6 +835,7 @@ def list_items(
     importance: str = Query(default=""),
     app_name: str = Query(default=""),
     group_key: str = Query(default=""),
+    app_group: str = Query(default=""),
     day: str = Query(default=""),
     date_from: str = Query(default=""),
     date_to: str = Query(default=""),
@@ -856,6 +858,7 @@ def list_items(
         importance=importance.strip(),
         app_name=app_name.strip(),
         group_key=group_key.strip(),
+        app_group=app_group.strip(),
         day_key=day.strip(),
         date_from=date_from.strip(),
         date_to=date_to.strip(),
@@ -1049,6 +1052,9 @@ async def api_mark_read(request: Request, _: str = Depends(require_user)) -> dic
     is_read = bool(body.get("is_read", True))
     if body.get("all"):
         updated = mark_all_read(is_read=is_read)
+        return {"ok": True, "updated": updated, "is_read": is_read}
+    if body.get("app_group"):
+        updated = mark_app_group_read(str(body["app_group"]), is_read=is_read)
         return {"ok": True, "updated": updated, "is_read": is_read}
     if body.get("group_key"):
         updated = mark_group_read(str(body["group_key"]), is_read=is_read)

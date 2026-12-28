@@ -669,6 +669,33 @@
     .item-card.handled { opacity: 0.72; }
     .item-card.handled:hover { opacity: 1; }
     .conv-row.all-read .conv-name { font-weight: 500; opacity: 0.88; }
+    .conv-sub-badge {
+      font-size: 10.5px; padding: 1px 5px; border-radius: 999px;
+      background: rgba(128,128,128,.14); color: var(--muted); font-weight: 500; margin-left: 4px;
+    }
+
+    /* Inside-App Sub-Channel Switcher Bar */
+    .sub-strip {
+      display: flex; align-items: center; gap: 6px; overflow-x: auto;
+      padding: 8px 16px; border-bottom: 1px solid var(--border);
+      background: var(--side-bg); flex-shrink: 0; scrollbar-width: none;
+    }
+    .sub-strip::-webkit-scrollbar { display: none; }
+    .sub-tab {
+      flex-shrink: 0; display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 500;
+      background: #e5e7eb; color: #374151; cursor: pointer; user-select: none;
+      border: 1px solid transparent; transition: background .12s, color .12s, border-color .12s;
+    }
+    .sub-tab:hover { background: #d1d5db; }
+    .sub-tab.active {
+      background: var(--green-soft); color: var(--green-dark);
+      border-color: #86efac; font-weight: 600;
+    }
+    .sub-tab-cnt { font-size: 11px; opacity: 0.72; font-weight: 400; }
+    .sub-tab-dot {
+      width: 6px; height: 6px; border-radius: 50%; background: var(--danger); flex-shrink: 0;
+    }
 
     /* Native macOS & iOS Dark Mode */
     @media (prefers-color-scheme: dark) {
@@ -779,6 +806,12 @@
       .focus-pill.todo { background: rgba(245, 158, 11, .16); color: #fbbf24; border-color: rgba(245, 158, 11, .38); }
       .focus-pill.unread { background: rgba(59, 130, 246, .18); color: #60a5fa; border-color: rgba(59, 130, 246, .42); }
       .focus-pill.calm { background: transparent; border-color: transparent; color: var(--muted); }
+      .sub-strip { background: var(--side-bg); border-bottom-color: var(--border); }
+      .sub-tab { background: #212530; color: #cfd5e0; border-color: #2f3443; }
+      .sub-tab:hover { background: #2a2f3d; color: #fff; }
+      .sub-tab.active {
+        background: rgba(16, 201, 103, .18); color: #4ade80; border-color: rgba(16, 201, 103, .45);
+      }
 
       .card-summary, .kp-list, .todo-item, .form-row label, .hub-row { color: #d5dbe6; }
       .todo-box { background: #13161c; border: 1px solid var(--border); }
@@ -1021,6 +1054,7 @@
             <button id="aiToggleBtn" onclick="toggleAIDrawer()">✨ AI 助手</button>
           </div>
         </div>
+        <div id="subGroupStrip" class="sub-strip hidden"></div>
 
         <div class="inbox-split">
           <div class="stream-pane" id="streamPane">
@@ -1363,8 +1397,10 @@ const AV_COLORS = ['#07c160', '#2563eb', '#f59e0b', '#7c3aed', '#0d9488', '#db27
 
 let currentView = 'inbox';
 let currentHubTab = 'codes';
+let selectedAppGroup = ALL_GROUP;
 let selectedGroupKey = ALL_GROUP;
 let serverGroups = [];
+let serverAppGroups = [];
 let allGroupMeta = { key: ALL_GROUP, name: '全部汇总', count: 0, unread_count: 0, latest_time: '', preview: '' };
 let currentItems = [];
 let currentHasMore = false;
@@ -2040,15 +2076,21 @@ async function loadGroups() {
   const data = await res.json();
   allGroupMeta = data.all_group || allGroupMeta;
   serverGroups = data.groups || [];
+  serverAppGroups = data.app_groups || [];
+  if (selectedAppGroup !== ALL_GROUP && !serverAppGroups.some(a => a.app === selectedAppGroup)) {
+    selectedAppGroup = ALL_GROUP;
+    selectedGroupKey = ALL_GROUP;
+  }
   if (selectedGroupKey !== ALL_GROUP && !serverGroups.some(g => g.key === selectedGroupKey)) {
     selectedGroupKey = ALL_GROUP;
   }
   renderConvList();
+  renderSubGroupStrip();
 }
 
 function renderConvList() {
   const rows = [`
-    <div class="conv-row ${selectedGroupKey === ALL_GROUP ? 'selected' : ''}" onclick="selectGroup('${ALL_GROUP}')">
+    <div class="conv-row ${selectedAppGroup === ALL_GROUP ? 'selected' : ''}" onclick="selectAppGroup('${ALL_GROUP}')">
       <div class="conv-av" style="background:var(--green)">
         全
         ${allGroupMeta.unread_count > 0 ? `<span class="conv-cnt">${allGroupMeta.unread_count > 99 ? '99+' : allGroupMeta.unread_count}</span>` : ''}
@@ -2058,38 +2100,72 @@ function renderConvList() {
           <div class="conv-name">全部汇总 <span style="font-size:11px;color:#9ca3af;font-weight:400">(${allGroupMeta.count})</span></div>
           <div class="conv-time">${esc(shortTime(allGroupMeta.latest_time))}</div>
         </div>
-        <div class="conv-preview">${esc(allGroupMeta.preview || '汇总所有项目的关键信息')}</div>
+        <div class="conv-preview">${esc(allGroupMeta.preview || '汇总所有软件的关键信息')}</div>
       </div>
     </div>
   `];
 
-  for (const g of serverGroups) {
-    const ch = Array.from(g.name)[0] || '项';
-    const isAllRead = !(g.unread_count > 0);
+  for (const ag of serverAppGroups) {
+    const ch = Array.from(ag.app)[0] || '软';
+    const isAllRead = !(ag.unread_count > 0);
+    const subCnt = Array.isArray(ag.sub_groups) ? ag.sub_groups.length : 0;
     rows.push(`
-      <div class="conv-row ${selectedGroupKey === g.key ? 'selected' : ''} ${isAllRead ? 'all-read' : ''}" onclick="selectGroup('${esc(g.key)}')">
-        <div class="conv-av" style="background:${colorFor(g.name)}">
+      <div class="conv-row ${selectedAppGroup === ag.app ? 'selected' : ''} ${isAllRead ? 'all-read' : ''}" onclick="selectAppGroup('${esc(ag.app)}')">
+        <div class="conv-av" style="background:${colorFor(ag.app)}">
           ${esc(ch)}
-          ${g.unread_count > 0 ? `<span class="conv-cnt">${g.unread_count > 99 ? '99+' : g.unread_count}</span>` : ''}
+          ${ag.unread_count > 0 ? `<span class="conv-cnt">${ag.unread_count > 99 ? '99+' : ag.unread_count}</span>` : ''}
         </div>
         <div class="conv-body">
           <div class="conv-top">
-            <div class="conv-name">${esc(g.name)} <span style="font-size:11px;color:#9ca3af;font-weight:400">(${g.count})</span>${g.processing_count ? ' ⏳' : ''}</div>
-            <div class="conv-time">${esc(shortTime(g.latest_time))}</div>
+            <div class="conv-name">${esc(ag.app)} <span style="font-size:11px;color:#9ca3af;font-weight:400">(${ag.count})</span>${subCnt > 1 ? `<span class="conv-sub-badge">${subCnt} 项</span>` : ''}${ag.processing_count ? ' ⏳' : ''}</div>
+            <div class="conv-time">${esc(shortTime(ag.latest_time))}</div>
           </div>
-          <div class="conv-preview">${esc(g.preview)}</div>
+          <div class="conv-preview">${esc(ag.preview)}</div>
         </div>
       </div>
     `);
   }
   $('convList').innerHTML = rows.join('');
-  $('statMini').textContent = `${serverGroups.length} 项目 · ${allGroupMeta.count} 条`;
+  $('statMini').textContent = `${serverAppGroups.length} 个软件 · ${allGroupMeta.count} 条`;
 }
 
-async function selectGroup(key) {
-  selectedGroupKey = key;
-  const grpBefore = key !== ALL_GROUP ? serverGroups.find(g => g.key === key) : null;
-  const hadUnread = Boolean(grpBefore && grpBefore.unread_count > 0);
+function renderSubGroupStrip() {
+  const strip = $('subGroupStrip');
+  if (!strip) return;
+  if (selectedAppGroup === ALL_GROUP) {
+    strip.classList.add('hidden');
+    strip.innerHTML = '';
+    return;
+  }
+  const ag = serverAppGroups.find(a => a.app === selectedAppGroup);
+  const subs = (ag && Array.isArray(ag.sub_groups)) ? ag.sub_groups : [];
+  if (subs.length <= 1) {
+    strip.classList.add('hidden');
+    strip.innerHTML = '';
+    return;
+  }
+  const pills = [`
+    <span class="sub-tab ${selectedGroupKey === ALL_GROUP ? 'active' : ''}" onclick="selectSubGroup('${ALL_GROUP}')">
+      全部 <span class="sub-tab-cnt">${ag.count}</span>
+    </span>
+  `];
+  for (const s of subs) {
+    pills.push(`
+      <span class="sub-tab ${selectedGroupKey === s.key ? 'active' : ''}" onclick="selectSubGroup('${esc(s.key)}')">
+        ${s.unread_count > 0 ? '<span class="sub-tab-dot"></span>' : ''}
+        ${esc(s.label)} <span class="sub-tab-cnt">${s.count}</span>
+      </span>
+    `);
+  }
+  strip.innerHTML = pills.join('');
+  strip.classList.remove('hidden');
+}
+
+async function selectAppGroup(appName) {
+  selectedAppGroup = appName;
+  selectedGroupKey = ALL_GROUP;
+  const agBefore = appName !== ALL_GROUP ? serverAppGroups.find(a => a.app === appName) : null;
+  const isSingleSub = Boolean(agBefore && (agBefore.sub_groups || []).length <= 1);
   const appEl = $('appView');
   const enteringDetail = isMobileLayout() && currentView === 'inbox' && !appEl.classList.contains('in-inbox-detail');
   appEl.classList.add('mobile-detail');
@@ -2100,22 +2176,21 @@ async function selectGroup(key) {
     }
   }
   renderConvList();
+  renderSubGroupStrip();
   await loadGroupItems(true);
-  if (selectedGroupKey !== key) return;
+  if (selectedAppGroup !== appName) return;
 
-  if (key !== ALL_GROUP && (hadUnread || currentItems.some(x => !x.is_read))) {
-    const grp = serverGroups.find(g => g.key === key);
-    if (grp && grp.unread_count > 0) {
-      allGroupMeta.unread_count = Math.max(0, (allGroupMeta.unread_count || 0) - grp.unread_count);
-      grp.unread_count = 0;
-    }
+  // Auto-mark read only when this app has a single channel (multi-channel apps let user read per sub-channel)
+  if (appName !== ALL_GROUP && isSingleSub && agBefore && agBefore.unread_count > 0) {
+    allGroupMeta.unread_count = Math.max(0, (allGroupMeta.unread_count || 0) - agBefore.unread_count);
+    agBefore.unread_count = 0;
     currentItems.forEach(x => { x.is_read = true; });
     renderConvList();
     renderItems();
     api('/api/items/mark-read', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ group_key: key, is_read: true })
+      body: JSON.stringify({ app_group: appName, is_read: true })
     }).then(() => Promise.all([loadStats(), loadGroups()])).catch(() => {});
   }
 
@@ -2123,6 +2198,56 @@ async function selectGroup(key) {
     await loadChatHistory();
   }
   if (currentView === 'raw') renderRawList();
+}
+
+async function selectSubGroup(key) {
+  selectedGroupKey = key;
+  renderSubGroupStrip();
+  await loadGroupItems(true);
+  if (selectedGroupKey !== key) return;
+
+  if (key !== ALL_GROUP) {
+    const ag = serverAppGroups.find(a => a.app === selectedAppGroup);
+    const sub = ag && (ag.sub_groups || []).find(s => s.key === key);
+    if ((sub && sub.unread_count > 0) || currentItems.some(x => !x.is_read)) {
+      const dec = sub ? (sub.unread_count || 0) : 0;
+      if (sub) sub.unread_count = 0;
+      if (ag && dec > 0) ag.unread_count = Math.max(0, (ag.unread_count || 0) - dec);
+      if (dec > 0) allGroupMeta.unread_count = Math.max(0, (allGroupMeta.unread_count || 0) - dec);
+      currentItems.forEach(x => { x.is_read = true; });
+      renderConvList();
+      renderSubGroupStrip();
+      renderItems();
+      api('/api/items/mark-read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ group_key: key, is_read: true })
+      }).then(() => Promise.all([loadStats(), loadGroups()])).catch(() => {});
+    }
+  }
+  if (!$('aiDrawer').classList.contains('hidden')) {
+    await loadChatHistory();
+  }
+  if (currentView === 'raw') renderRawList();
+}
+
+async function selectGroup(key) {
+  if (key === ALL_GROUP) {
+    return selectAppGroup(ALL_GROUP);
+  }
+  // Find parent app for this group_key so deep-links open inside the right app
+  const parent = serverAppGroups.find(a => (a.sub_groups || []).some(s => s.key === key));
+  if (parent) {
+    selectedAppGroup = parent.app;
+    selectedGroupKey = key;
+    const appEl = $('appView');
+    appEl.classList.add('mobile-detail');
+    if (currentView === 'inbox') appEl.classList.add('in-inbox-detail');
+    renderConvList();
+    renderSubGroupStrip();
+    return selectSubGroup(key);
+  }
+  return selectAppGroup(ALL_GROUP);
 }
 
 async function loadGroupItems(reset = true) {
@@ -2133,7 +2258,11 @@ async function loadGroupItems(reset = true) {
   const params = buildFilterParams();
   params.set('limit', '40');
   params.set('offset', String(currentOffset));
-  if (selectedGroupKey !== ALL_GROUP) params.set('group_key', selectedGroupKey);
+  if (selectedGroupKey !== ALL_GROUP) {
+    params.set('group_key', selectedGroupKey);
+  } else if (selectedAppGroup !== ALL_GROUP) {
+    params.set('app_group', selectedAppGroup);
+  }
 
   const res = await api('/api/items?' + params.toString());
   const data = await res.json();
@@ -2142,9 +2271,23 @@ async function loadGroupItems(reset = true) {
   currentOffset = currentItems.length;
   currentHasMore = Boolean(data.has_more);
 
-  const title = selectedGroupKey === ALL_GROUP ? '全部汇总' : selectedGroupKey;
+  const ag = selectedAppGroup !== ALL_GROUP ? serverAppGroups.find(a => a.app === selectedAppGroup) : null;
+  const sub = (ag && selectedGroupKey !== ALL_GROUP)
+    ? (ag.sub_groups || []).find(s => s.key === selectedGroupKey)
+    : null;
+  let title = '全部汇总';
+  let subHint = `共 ${data.total || currentItems.length} 条记录 · 点击卡片展开详情`;
+  if (selectedAppGroup !== ALL_GROUP) {
+    if (selectedGroupKey !== ALL_GROUP) {
+      title = sub ? `${selectedAppGroup} · ${sub.label}` : selectedGroupKey;
+    } else {
+      title = selectedAppGroup;
+      const sc = ag && ag.sub_groups ? ag.sub_groups.length : 0;
+      if (sc > 1) subHint = `共 ${data.total || currentItems.length} 条记录 · ${sc} 个子项，可在下方切换`;
+    }
+  }
   $('inboxTitle').textContent = title;
-  $('inboxSub').textContent = `共 ${data.total || currentItems.length} 条记录 · 点击卡片展开详情`;
+  $('inboxSub').textContent = subHint;
   $('aiScopeLabel').textContent = `当前范围：${title}`;
   $('loadMoreWrap').classList.toggle('hidden', !currentHasMore);
   $('updateBannerWrap').classList.add('hidden');
@@ -2353,7 +2496,10 @@ async function toggleReadSingle(id, isRead) {
 }
 
 async function markCurrentGroupRead() {
-  const body = selectedGroupKey === ALL_GROUP ? { all: true, is_read: true } : { group_key: selectedGroupKey, is_read: true };
+  let body;
+  if (selectedGroupKey !== ALL_GROUP) body = { group_key: selectedGroupKey, is_read: true };
+  else if (selectedAppGroup !== ALL_GROUP) body = { app_group: selectedAppGroup, is_read: true };
+  else body = { all: true, is_read: true };
   await api('/api/items/mark-read', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
