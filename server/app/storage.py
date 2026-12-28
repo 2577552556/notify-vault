@@ -86,6 +86,7 @@ SOURCE_LABELS = {
     "message": "信息/短信",
     "notification": "iPhone 通知",
     "mac_notification": "Mac 通知",
+    "chat_digest": "每日聊天汇总",
     "email": "邮件",
     "note": "备忘录",
     "screenshot": "截图/图片",

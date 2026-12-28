@@ -11,8 +11,10 @@ swiftc -O \
   -framework Cocoa \
   -framework WebKit \
   -framework UserNotifications \
+  -framework ApplicationServices \
   -lsqlite3 \
   "$SCRIPT_DIR/main.swift" \
+  "$SCRIPT_DIR/DailyChatCollector.swift" \
   -o "$INSTALL_DIR/Contents/MacOS/VaultClient"
 
 cp "$SCRIPT_DIR/Info.plist" "$INSTALL_DIR/Contents/Info.plist"

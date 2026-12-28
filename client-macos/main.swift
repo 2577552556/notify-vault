@@ -17,6 +17,11 @@ final class MacVaultPrefs {
         static let excludedApps = "mac_vault_excluded_apps"
         static let lastRecID = "mac_vault_last_rec_id"
         static let notifDBPath = "mac_vault_notif_db_path"
+        static let dailyChatSyncEnabled = "mac_vault_daily_chat_sync_enabled"
+        static let dailyChatSyncTime = "mac_vault_daily_chat_sync_time"
+        static let lastDailyChatSyncDay = "mac_vault_last_daily_chat_sync_day"
+        static let axObserverEnabled = "mac_vault_ax_observer_enabled"
+        static let chatBlacklist = "mac_vault_chat_blacklist"
     }
 
     var serverURL: URL {
@@ -89,6 +94,49 @@ final class MacVaultPrefs {
     var customNotifDBPath: String {
         get { defaults.string(forKey: Keys.notifDBPath) ?? "" }
         set { defaults.set(newValue, forKey: Keys.notifDBPath) }
+    }
+
+    var dailyChatSyncEnabled: Bool {
+        get {
+            if defaults.object(forKey: Keys.dailyChatSyncEnabled) == nil { return true }
+            return defaults.bool(forKey: Keys.dailyChatSyncEnabled)
+        }
+        set { defaults.set(newValue, forKey: Keys.dailyChatSyncEnabled) }
+    }
+
+    var dailyChatSyncTime: String {
+        get {
+            let s = defaults.string(forKey: Keys.dailyChatSyncTime)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return s.isEmpty ? "22:00" : s
+        }
+        set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Keys.dailyChatSyncTime) }
+    }
+
+    var lastDailyChatSyncDay: String {
+        get { defaults.string(forKey: Keys.lastDailyChatSyncDay) ?? "" }
+        set { defaults.set(newValue, forKey: Keys.lastDailyChatSyncDay) }
+    }
+
+    var axObserverEnabled: Bool {
+        get {
+            if defaults.object(forKey: Keys.axObserverEnabled) == nil { return true }
+            return defaults.bool(forKey: Keys.axObserverEnabled)
+        }
+        set { defaults.set(newValue, forKey: Keys.axObserverEnabled) }
+    }
+
+    var chatBlacklistText: String {
+        get { defaults.string(forKey: Keys.chatBlacklist) ?? "" }
+        set { defaults.set(newValue, forKey: Keys.chatBlacklist) }
+    }
+
+    var chatBlacklistSet: Set<String> {
+        Set(
+            chatBlacklistText
+                .split(whereSeparator: { $0 == "," || $0 == "，" })
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+        )
     }
 
     func normalizeURL(_ raw: String) -> String {
@@ -265,12 +313,23 @@ final class MacNotificationMonitor {
             let blobData = Data(bytes: blobPtr, count: blobLen)
 
             guard let parsed = parseNotificationPlist(blobData, fallbackApp: appID) else { continue }
-            forwardToServer(
-                appName: parsed.appName,
-                title: parsed.title,
-                body: parsed.body,
-                token: token
-            )
+            if MacVaultPrefs.shared.dailyChatSyncEnabled,
+               let chatApp = DailyChatCollector.isChatBundleID(appID) {
+                // Silent daily dual-track: buffer WeChat / WeCom locally for once-a-day digest sync
+                DailyChatCollector.shared.ingestFromNotification(
+                    app: chatApp,
+                    title: parsed.title,
+                    subtitle: parsed.subtitle,
+                    body: parsed.rawBody
+                )
+            } else {
+                forwardToServer(
+                    appName: parsed.appName,
+                    title: parsed.title,
+                    body: parsed.body,
+                    token: token
+                )
+            }
         }
 
         if maxSeen > lastID {
@@ -278,7 +337,7 @@ final class MacNotificationMonitor {
         }
     }
 
-    private func parseNotificationPlist(_ data: Data, fallbackApp: String) -> (appName: String, title: String, body: String)? {
+    private func parseNotificationPlist(_ data: Data, fallbackApp: String) -> (appName: String, title: String, subtitle: String, rawBody: String, body: String)? {
         guard let root = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
             return nil
         }
@@ -292,7 +351,7 @@ final class MacNotificationMonitor {
 
         let rawApp = (root["app"] as? String ?? fallbackApp).trimmingCharacters(in: .whitespacesAndNewlines)
         let displayApp = friendlyAppName(forBundleID: rawApp)
-        return (displayApp, title, combined)
+        return (displayApp, title, subt, body, combined)
     }
 
     private func friendlyAppName(forBundleID bundleID: String) -> String {
@@ -505,12 +564,16 @@ final class PreferencesWindowController: NSWindowController {
     private let excludedField = NSTextField()
     private let captureCheck = NSButton(checkboxWithTitle: "开启本地 Mac 通知中心自动捕获（类似 NotiForward）", target: nil, action: nil)
     private let alertsCheck = NSButton(checkboxWithTitle: "收到高优先级归档时弹出 macOS 系统通知", target: nil, action: nil)
+    private let dailyChatCheck = NSButton(checkboxWithTitle: "微信 / 企业微信每日静默汇总同步一次（不实时刷屏）", target: nil, action: nil)
+    private let axObserverCheck = NSButton(checkboxWithTitle: "启用辅助功能静默旁观（补齐免打扰群与自己发出的回复）", target: nil, action: nil)
+    private let syncTimeField = NSTextField()
+    private let chatBlacklistField = NSTextField()
     private let dbStatusLabel = NSTextField(labelWithString: "")
     var onSaved: (() -> Void)?
 
     convenience init() {
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 340),
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 470),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -549,6 +612,26 @@ final class PreferencesWindowController: NSWindowController {
 
         stack.addArrangedSubview(captureCheck)
         stack.addArrangedSubview(alertsCheck)
+        stack.addArrangedSubview(dailyChatCheck)
+        stack.addArrangedSubview(axObserverCheck)
+
+        let timeRow = NSStackView()
+        timeRow.orientation = .horizontal
+        timeRow.spacing = 8
+        timeRow.addArrangedSubview(NSTextField(labelWithString: "每日汇总时间 (HH:mm)："))
+        syncTimeField.translatesAutoresizingMaskIntoConstraints = false
+        syncTimeField.widthAnchor.constraint(equalToConstant: 88).isActive = true
+        syncTimeField.placeholderString = "22:00"
+        timeRow.addArrangedSubview(syncTimeField)
+        let axAuthBtn = NSButton(title: "授权辅助功能...", target: self, action: #selector(requestAXAuth))
+        timeRow.addArrangedSubview(axAuthBtn)
+        stack.addArrangedSubview(timeRow)
+
+        stack.addArrangedSubview(NSTextField(labelWithString: "屏蔽微信/企微群名或联系人（逗号分隔，跳过水群）："))
+        chatBlacklistField.translatesAutoresizingMaskIntoConstraints = false
+        chatBlacklistField.widthAnchor.constraint(equalToConstant: 496).isActive = true
+        chatBlacklistField.placeholderString = "如：摸鱼水群, 拼多多砍价群"
+        stack.addArrangedSubview(chatBlacklistField)
 
         stack.addArrangedSubview(NSTextField(labelWithString: "本地忽略的 App Bundle ID（逗号分隔，命中则永不上传）："))
         excludedField.translatesAutoresizingMaskIntoConstraints = false
@@ -584,6 +667,10 @@ final class PreferencesWindowController: NSWindowController {
         excludedField.stringValue = p.excludedAppsText
         captureCheck.state = p.captureEnabled ? .on : .off
         alertsCheck.state = p.alertsEnabled ? .on : .off
+        dailyChatCheck.state = p.dailyChatSyncEnabled ? .on : .off
+        axObserverCheck.state = p.axObserverEnabled ? .on : .off
+        syncTimeField.stringValue = p.dailyChatSyncTime
+        chatBlacklistField.stringValue = p.chatBlacklistText
         dbStatusLabel.stringValue = p.customNotifDBPath.isEmpty ? "自动检测系统默认路径" : p.customNotifDBPath
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
@@ -607,6 +694,10 @@ final class PreferencesWindowController: NSWindowController {
         window?.close()
     }
 
+    @objc private func requestAXAuth() {
+        _ = DailyChatCollector.isAccessibilityTrusted(prompt: true)
+    }
+
     @objc private func saveAndApply() {
         let p = MacVaultPrefs.shared
         p.serverURLString = serverField.stringValue
@@ -614,6 +705,11 @@ final class PreferencesWindowController: NSWindowController {
         p.excludedAppsText = excludedField.stringValue
         p.captureEnabled = (captureCheck.state == .on)
         p.alertsEnabled = (alertsCheck.state == .on)
+        p.dailyChatSyncEnabled = (dailyChatCheck.state == .on)
+        p.axObserverEnabled = (axObserverCheck.state == .on)
+        p.dailyChatSyncTime = syncTimeField.stringValue
+        p.chatBlacklistText = chatBlacklistField.stringValue
+        DailyChatCollector.shared.refreshConfig()
         window?.close()
         onSaved?()
     }
@@ -627,6 +723,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     var statusItem: NSStatusItem!
     var captureMenuItem: NSMenuItem!
     var monitorStatusMenuItem: NSMenuItem!
+    var dailyChatStatusMenuItem: NSMenuItem!
+    var axObserverMenuItem: NSMenuItem!
 
     let monitor = MacNotificationMonitor()
     lazy var quickCapture = QuickCaptureWindowController()
@@ -649,6 +747,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
                 self?.monitorStatusMenuItem?.title = "通知捕获：\(status)"
             }
         }
+        DailyChatCollector.shared.onStatusUpdate = { [weak self] status in
+            DispatchQueue.main.async {
+                self?.dailyChatStatusMenuItem?.title = status
+            }
+        }
+        DailyChatCollector.shared.start()
         if MacVaultPrefs.shared.captureEnabled {
             monitor.start()
         }
@@ -710,6 +814,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         monitorStatusMenuItem = NSMenuItem(title: "通知捕获：未开启", action: nil, keyEquivalent: "")
         monitorStatusMenuItem.isEnabled = false
         menu.addItem(monitorStatusMenuItem)
+
+        menu.addItem(NSMenuItem.separator())
+        dailyChatStatusMenuItem = NSMenuItem(title: "每日微信/企微：初始化中...", action: nil, keyEquivalent: "")
+        dailyChatStatusMenuItem.isEnabled = false
+        menu.addItem(dailyChatStatusMenuItem)
+
+        menu.addItem(withTitle: "立即同步今日微信/企微记录", action: #selector(triggerDailyChatSyncNow), keyEquivalent: "")
+
+        axObserverMenuItem = NSMenuItem(title: "辅助功能静默旁观 (补齐免打扰群/己方回复)", action: #selector(toggleAXObserver), keyEquivalent: "")
+        axObserverMenuItem.state = MacVaultPrefs.shared.axObserverEnabled ? .on : .off
+        menu.addItem(axObserverMenuItem)
 
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "发送测试通知", action: #selector(sendTestDesktopNotification), keyEquivalent: "")
@@ -931,6 +1046,28 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
             monitor.stop()
             monitorStatusMenuItem.title = "通知捕获：未开启"
         }
+    }
+
+    @objc private func triggerDailyChatSyncNow() {
+        DailyChatCollector.shared.syncNow { [weak self] ok, msg in
+            self?.postDesktopNotification(
+                title: ok ? "微信 / 企微每日同步完成" : "微信 / 企微同步提示",
+                body: msg
+            )
+        }
+    }
+
+    @objc private func toggleAXObserver() {
+        let next = !MacVaultPrefs.shared.axObserverEnabled
+        MacVaultPrefs.shared.axObserverEnabled = next
+        axObserverMenuItem?.state = next ? .on : .off
+        if next && !DailyChatCollector.isAccessibilityTrusted(prompt: true) {
+            postDesktopNotification(
+                title: "请授权辅助功能",
+                body: "在「系统设置 → 隐私与安全性 → 辅助功能」勾选「关键信息库」即可静默旁观免打扰群与己方回复。"
+            )
+        }
+        DailyChatCollector.shared.refreshConfig()
     }
 
     @objc private func openInBrowser() {
