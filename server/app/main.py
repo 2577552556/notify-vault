@@ -34,6 +34,7 @@ from .storage import (
     bootstrap_entities_from_items,
     cleanup_expired_entities,
     clear_chat_history,
+    complete_all_todos,
     compute_content_hash,
     create_pending_item,
     delete_item,
@@ -49,6 +50,7 @@ from .storage import (
     init_db,
     list_active_entities,
     list_items_for_reclassify,
+    mark_all_handled,
     mark_all_read,
     mark_group_read,
     mark_items_handled,
@@ -1056,11 +1058,21 @@ async def api_mark_handled(request: Request, _: str = Depends(require_user)) -> 
     except Exception as exc:
         raise HTTPException(status_code=400, detail="无效请求") from exc
     is_handled = bool(body.get("is_handled", True))
+    if body.get("all"):
+        cat = str(body.get("category") or "").strip().lower()
+        updated = mark_all_handled(category=cat, is_handled=is_handled)
+        return {"ok": True, "updated": updated, "is_handled": is_handled}
     item_ids = body.get("item_ids")
     if not isinstance(item_ids, list) or not item_ids:
-        raise HTTPException(status_code=400, detail="请提供 item_ids")
+        raise HTTPException(status_code=400, detail="请提供 item_ids 或 all=true")
     updated = mark_items_handled([str(x) for x in item_ids], is_handled=is_handled)
     return {"ok": True, "updated": updated, "is_handled": is_handled}
+
+
+@app.post("/api/todos/complete-all")
+def api_complete_all_todos(_: str = Depends(require_user)) -> dict[str, Any]:
+    completed = complete_all_todos()
+    return {"ok": True, "completed": completed}
 
 
 @app.get("/api/items/{item_id}")

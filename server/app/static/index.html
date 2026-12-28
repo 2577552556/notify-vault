@@ -728,7 +728,7 @@
         <div class="m-list-title">关键信息库</div>
         <div class="m-hdr-actions">
           <button class="m-hdr-btn" onclick="openPickupCodes()" style="color:var(--green-dark);font-weight:600">📦 取件码</button>
-          <button class="m-hdr-btn" onclick="refreshAll(true)">刷新</button>
+          <button class="m-hdr-btn" onclick="markAllReadQuick()">✓ 一键已读</button>
         </div>
       </div>
       <div id="iosInstallBanner" class="m-install-banner">
@@ -739,6 +739,7 @@
         <div class="search-row">
           <input id="qInput" class="search-input" placeholder="全文搜索单号、项目、发件人..." oninput="onSearchInput()" onkeydown="if(event.key==='Enter')applyFilters()" />
           <button id="fltToggleBtn" class="flt-toggle" onclick="toggleFilterPanel()">筛选</button>
+          <button class="flt-toggle" title="将所有未读消息一键标为已读" onclick="markAllReadQuick()">✓ 已读</button>
         </div>
       </div>
 
@@ -899,12 +900,15 @@
       <!-- View 2: Action Hub (Todos / Pickup Codes / Schedules) -->
       <div id="view-actions" class="hidden" style="display:flex;flex-direction:column;height:100%">
         <div class="topbar">
-          <div class="topbar-title">行动中心</div>
-          <div class="seg-tabs">
-            <button class="seg-tab active" data-hub="codes" onclick="switchHubTab('codes')">📦 取件码</button>
-            <button class="seg-tab" data-hub="decisions" onclick="switchHubTab('decisions')">🚨 等决策</button>
-            <button class="seg-tab" data-hub="todos" onclick="switchHubTab('todos')">待办</button>
-            <button class="seg-tab" data-hub="schedules" onclick="switchHubTab('schedules')">日程</button>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;flex-wrap:wrap">
+            <div class="topbar-title">行动中心</div>
+            <div class="seg-tabs">
+              <button class="seg-tab active" data-hub="codes" onclick="switchHubTab('codes')">📦 取件码</button>
+              <button class="seg-tab" data-hub="decisions" onclick="switchHubTab('decisions')">🚨 等决策</button>
+              <button class="seg-tab" data-hub="todos" onclick="switchHubTab('todos')">待办</button>
+              <button class="seg-tab" data-hub="schedules" onclick="switchHubTab('schedules')">日程</button>
+            </div>
+            <button id="hubCompleteAllBtn" style="padding:5px 11px;font-size:12.5px" onclick="completeCurrentHubAll()">✓ 一键完成</button>
           </div>
         </div>
         <div class="scroll-pane" id="actionHubPane"></div>
@@ -2072,6 +2076,8 @@ function renderItems() {
             </div>
           </div>
           <div class="card-head-btns" onclick="event.stopPropagation()">
+            ${!it.is_read ? `<button class="subtle" style="color:var(--green-dark)" onclick="toggleReadSingle('${esc(it.id)}', true)">已读</button>` : ''}
+            ${!it.is_handled && (it.category === 'pickup' || it.category === 'dev_blocked' || (it.action_items && it.action_items.length)) ? `<button class="subtle" style="color:var(--green-dark);font-weight:600" onclick="quickCompleteCard('${esc(it.id)}')">完成</button>` : ''}
             <button class="subtle" onclick="toggleCard('${esc(it.id)}')">${isExp ? '收起' : '展开'}</button>
           </div>
         </div>
@@ -2160,6 +2166,78 @@ async function delItem(id) {
   renderItems();
   await Promise.all([loadStats(), loadGroups()]);
   toast('已删除');
+}
+
+async function markAllReadQuick() {
+  if (!confirm('确认将全部未读消息一键标为已读？')) return;
+  await api('/api/items/mark-read', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ all: true, is_read: true })
+  });
+  currentItems.forEach(x => { x.is_read = true; });
+  renderItems();
+  toast('已全部标为已读');
+  await Promise.all([loadStats(), loadGroups()]);
+}
+
+async function quickCompleteCard(id) {
+  const item = currentItems.find(x => x.id === id);
+  if (!item) return;
+  item.is_read = true;
+  item.is_handled = true;
+  if (item.action_items && item.action_items.length) {
+    item.completed_actions = [...item.action_items];
+  }
+  renderItems();
+  await api('/api/items/' + encodeURIComponent(id), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      is_read: true,
+      is_handled: true,
+      completed_actions: item.action_items || []
+    })
+  });
+  toast('已标为已读并完成');
+  await Promise.all([loadStats(), loadGroups()]);
+}
+
+async function completeCurrentHubAll() {
+  if (currentHubTab === 'todos') {
+    if (!confirm('确认将所有未完成待办一键标为已完成？')) return;
+    const res = await api('/api/todos/complete-all', { method: 'POST' });
+    const data = await res.json();
+    toast(`已一键完成 ${data.completed || 0} 项待办`);
+  } else if (currentHubTab === 'codes') {
+    if (!confirm('确认将所有待取快递一键标为已取件？')) return;
+    const res = await api('/api/items/mark-handled', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ all: true, category: 'pickup', is_handled: true })
+    });
+    const data = await res.json();
+    toast(`已一键标为已取件（${data.updated || 0} 条）`);
+  } else if (currentHubTab === 'decisions') {
+    if (!confirm('确认将所有待决策任务一键标为已处理？')) return;
+    const res = await api('/api/items/mark-handled', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ all: true, category: 'dev_blocked', is_handled: true })
+    });
+    const data = await res.json();
+    toast(`已一键完成 ${data.updated || 0} 条待决策任务`);
+  } else {
+    if (!confirm('确认将所有日程提醒一键标为已处理？')) return;
+    const res = await api('/api/items/mark-handled', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ all: true, category: 'schedule', is_handled: true })
+    });
+    const data = await res.json();
+    toast(`已一键处理 ${data.updated || 0} 条日程`);
+  }
+  await Promise.all([loadActionHub(), loadStats(), loadGroups()]);
 }
 
 async function toggleInboxHandled(id, isHandled) {

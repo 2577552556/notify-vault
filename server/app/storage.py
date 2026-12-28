@@ -2010,6 +2010,65 @@ def mark_items_handled(item_ids: list[str], is_handled: bool = True) -> int:
             conn.close()
 
 
+def mark_all_handled(*, category: str = "", is_handled: bool = True) -> int:
+    val = 1 if is_handled else 0
+    cat = (category or "").strip().lower()
+    with _WRITE_LOCK:
+        conn = _get_conn()
+        try:
+            if cat == "pickup":
+                cur = conn.execute(
+                    "UPDATE items SET is_handled = ? WHERE is_noise = 0 AND is_handled != ? AND (category = 'pickup' OR notice_type = 'pickup' OR entities_json LIKE '%\"pickup_codes\": [\"%')",
+                    (val, val),
+                )
+            elif cat == "dev_blocked":
+                cur = conn.execute(
+                    "UPDATE items SET is_handled = ? WHERE is_noise = 0 AND is_handled != ? AND (category = 'dev_blocked' OR (domain = 'dev' AND intent = 'act_now'))",
+                    (val, val),
+                )
+            elif cat:
+                cur = conn.execute(
+                    "UPDATE items SET is_handled = ? WHERE is_noise = 0 AND is_handled != ? AND category = ?",
+                    (val, val, cat),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE items SET is_handled = ? WHERE is_noise = 0 AND is_handled != ?",
+                    (val, val),
+                )
+            conn.commit()
+            return int(cur.rowcount)
+        finally:
+            conn.close()
+
+
+def complete_all_todos() -> int:
+    """Mark all open action_items across all non-noise items as completed."""
+    with _WRITE_LOCK:
+        conn = _get_conn()
+        try:
+            rows = conn.execute(
+                "SELECT id, action_items_json, completed_actions_json FROM items WHERE is_noise = 0 AND action_items_json != '[]' AND action_items_json != ''"
+            ).fetchall()
+            completed_count = 0
+            for r in rows:
+                acts = json.loads(r["action_items_json"] or "[]")
+                done = json.loads(r["completed_actions_json"] or "[]")
+                done_set = set(done)
+                missing = [a for a in acts if a not in done_set]
+                if missing:
+                    new_done = list(done) + missing
+                    conn.execute(
+                        "UPDATE items SET completed_actions_json = ?, is_handled = 1 WHERE id = ?",
+                        (json.dumps(new_done, ensure_ascii=False), r["id"]),
+                    )
+                    completed_count += len(missing)
+            conn.commit()
+            return completed_count
+        finally:
+            conn.close()
+
+
 def mark_group_read(group_key: str, is_read: bool = True) -> int:
     val = 1 if is_read else 0
     with _WRITE_LOCK:
