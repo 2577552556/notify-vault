@@ -41,6 +41,7 @@ from .storage import (
     fail_item_extraction,
     finalize_item_extraction,
     find_by_hash,
+    find_recent_duplicate,
     format_entities_for_prompt,
     get_ai_classification_rules,
     get_chat_history,
@@ -481,6 +482,14 @@ async def _process_one(
             existing = find_by_hash(content_hash)
             if existing:
                 return {"status": "duplicate", "item": existing}
+            if not image_bytes:
+                recent_dup = find_recent_duplicate(
+                    content=content,
+                    input_title=input_title,
+                    within_minutes=20,
+                )
+                if recent_dup:
+                    return {"status": "duplicate", "item": recent_dup}
 
         save_hash = content_hash
         if force:

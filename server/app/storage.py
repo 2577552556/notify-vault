@@ -442,6 +442,48 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _normalize_dedup_text(text: str) -> str:
+    s = (text or "").strip().lower()
+    # Remove whitespace and common punctuation so iPhone/Mac formatting differences match
+    s = re.sub(r"[\s\u3000\[\]【】()（）<>《》\"'“”‘’,，.。:：;；!！?？·•\-—_]+", "", s)
+    return s
+
+
+def find_recent_duplicate(
+    *,
+    content: str,
+    input_title: str = "",
+    within_minutes: int = 20,
+) -> dict[str, Any] | None:
+    """Cross-device deduplication: catch identical or near-identical notifications
+    forwarded across iPhone and Mac within a short window regardless of `source`."""
+    norm_new = _normalize_dedup_text(content)
+    if len(norm_new) < 6:
+        norm_new = _normalize_dedup_text(f"{input_title} {content}")
+    if len(norm_new) < 6:
+        return None
+    cutoff = (datetime.now(LOCAL_TZ) - timedelta(minutes=within_minutes)).strftime("%Y-%m-%d %H:%M:%S")
+    conn = _get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM items WHERE created_at >= ? ORDER BY created_at DESC LIMIT 60",
+            (cutoff,),
+        ).fetchall()
+        for r in rows:
+            norm_old = _normalize_dedup_text(r["raw_content"] or "")
+            if not norm_old:
+                continue
+            if norm_new == norm_old:
+                return _row_to_dict(r)
+            # Substring match for long enough messages (e.g. Mac adds/drops bank prefix)
+            shorter, longer = (norm_new, norm_old) if len(norm_new) <= len(norm_old) else (norm_old, norm_new)
+            if len(shorter) >= 14 and shorter in longer and (len(shorter) / max(len(longer), 1)) >= 0.72:
+                return _row_to_dict(r)
+        return None
+    finally:
+        conn.close()
+
+
 def find_by_hash(content_hash: str) -> dict[str, Any] | None:
     conn = _get_conn()
     try:
@@ -1891,7 +1933,7 @@ def get_stats() -> dict[str, Any]:
                 "SELECT source, COUNT(*) AS cnt FROM items WHERE is_noise = 0 GROUP BY source"
             ).fetchall()
         }
-        # Count open todos
+        # Count open todos, pending pickups & pending dev decisions
         pending_todos = 0
         for r in conn.execute(
             "SELECT action_items_json, completed_actions_json FROM items WHERE is_noise = 0 AND action_items_json != '[]'"
@@ -1899,6 +1941,17 @@ def get_stats() -> dict[str, Any]:
             acts = json.loads(r["action_items_json"] or "[]")
             done = set(json.loads(r["completed_actions_json"] or "[]"))
             pending_todos += sum(1 for a in acts if a not in done)
+
+        pending_pickups = conn.execute(
+            "SELECT COUNT(*) FROM items WHERE is_noise = 0 AND is_handled = 0 AND category = 'pickup'"
+        ).fetchone()[0]
+        pending_decisions = conn.execute(
+            """
+            SELECT COUNT(*) FROM items
+            WHERE is_noise = 0 AND is_handled = 0
+              AND (category = 'dev_blocked' OR (domain = 'dev' AND intent = 'act_now'))
+            """
+        ).fetchone()[0]
 
         latest_alert = conn.execute(
             """
@@ -1927,6 +1980,8 @@ def get_stats() -> dict[str, Any]:
             "unread_useful": int(unread_useful),
             "processing_count": int(processing_count),
             "pending_todos": int(pending_todos),
+            "pending_pickups": int(pending_pickups),
+            "pending_decisions": int(pending_decisions),
             "total_tokens": int(tokens),
             "by_category": by_cat,
             "by_notice_type": by_notice_type,

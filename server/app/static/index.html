@@ -639,6 +639,37 @@
       border-color: #d1d5db; background: #f3f4f6; color: #6b7280; font-weight: 500;
     }
 
+    /* Focus Summary Strip & Day Dividers (Clarity & Hierarchy) */
+    .focus-strip {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
+      margin-bottom: 12px; padding: 9px 12px; border-radius: 10px;
+      background: var(--card-bg); border: 1px solid var(--border);
+    }
+    .focus-label { font-size: 12px; font-weight: 600; color: var(--muted); margin-right: 2px; }
+    .focus-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+      cursor: pointer; border: 1px solid var(--border); background: #f3f4f6; color: var(--text);
+      transition: transform .12s, border-color .15s;
+    }
+    .focus-pill:hover { transform: translateY(-1px); border-color: var(--green); }
+    .focus-pill.pickup { background: #e6f8ee; color: #06ad56; border-color: #9be5bc; }
+    .focus-pill.decision { background: #fef2f2; color: #dc2626; border-color: #fecaca; }
+    .focus-pill.todo { background: #fffbeb; color: #b45309; border-color: #fde68a; }
+    .focus-pill.unread { background: #eff6ff; color: #2563eb; border-color: #bfdbfe; }
+    .focus-pill.calm { background: transparent; border-color: transparent; color: var(--muted); font-weight: 500; cursor: default; }
+    .day-divider {
+      display: flex; align-items: center; gap: 10px;
+      margin: 14px 2px 8px; font-size: 12px; font-weight: 600; color: var(--muted);
+    }
+    .day-divider:first-child { margin-top: 2px; }
+    .day-divider::after {
+      content: ""; flex: 1; height: 1px; background: var(--border); opacity: .75;
+    }
+    .item-card.handled { opacity: 0.72; }
+    .item-card.handled:hover { opacity: 1; }
+    .conv-row.all-read .conv-name { font-weight: 500; opacity: 0.88; }
+
     /* Native macOS & iOS Dark Mode */
     @media (prefers-color-scheme: dark) {
       :root {
@@ -741,6 +772,13 @@
       .dom-dev         { background: rgba(99, 102, 241, .20); color: #a5b4fc; }
       .handled-btn     { background: rgba(16, 201, 103, .16); color: #4ade80; border-color: rgba(16, 201, 103, .42); }
       .handled-btn.done { background: #212530; color: #9ca3af; border-color: #323746; }
+      .focus-strip { background: var(--panel); border-color: var(--border); }
+      .focus-pill { background: #212530; color: #d5dbe6; border-color: #323746; }
+      .focus-pill.pickup { background: rgba(16, 201, 103, .16); color: #4ade80; border-color: rgba(16, 201, 103, .42); }
+      .focus-pill.decision { background: rgba(239, 68, 68, .18); color: #f87171; border-color: rgba(239, 68, 68, .42); }
+      .focus-pill.todo { background: rgba(245, 158, 11, .16); color: #fbbf24; border-color: rgba(245, 158, 11, .38); }
+      .focus-pill.unread { background: rgba(59, 130, 246, .18); color: #60a5fa; border-color: rgba(59, 130, 246, .42); }
+      .focus-pill.calm { background: transparent; border-color: transparent; color: var(--muted); }
 
       .card-summary, .kp-list, .todo-item, .form-row label, .hub-row { color: #d5dbe6; }
       .todo-box { background: #13161c; border: 1px solid var(--border); }
@@ -875,6 +913,7 @@
 
       <div class="quick-strip" id="quickStrip">
         <span class="qchip active" data-q="all" onclick="applyQuickFilter('all')">全部</span>
+        <span class="qchip" data-q="act_now" onclick="applyQuickFilter('act_now')">⚡ 需处理</span>
         <span class="qchip pickup-cta" onclick="openPickupCodes()">📦 取件码</span>
         <span class="qchip" data-q="unread" onclick="applyQuickFilter('unread')">仅未读</span>
         <span class="qchip" data-q="high" onclick="applyQuickFilter('high')">高优先</span>
@@ -985,6 +1024,7 @@
 
         <div class="inbox-split">
           <div class="stream-pane" id="streamPane">
+            <div id="focusStrip" class="focus-strip hidden"></div>
             <div id="updateBannerWrap" class="hidden" style="text-align:center">
               <span class="update-pill" onclick="applyPendingUpdate()">↓ 有新归档或提取完成，点击更新</span>
             </div>
@@ -1341,7 +1381,8 @@ let lastWebAlertId = '';
 let pollTimer = null;
 let searchTimer = null;
 let loggedUser = '';
-let fltState = { domain: '', category: '', notice_type: '', read_status: '', importance: '', status: '', has_todos: false, date_from: '', date_to: '' };
+let fltState = { domain: '', category: '', notice_type: '', intent: '', read_status: '', importance: '', status: '', has_todos: false, date_from: '', date_to: '' };
+let latestStats = null;
 
 const NOTICE_TYPE_META = {
   pickup:       { icon: '📦', label: '取件码',   bg: '#e6f8ee', fg: '#06ad56' },
@@ -1804,6 +1845,7 @@ function onSearchInput() {
 
 function applyQuickFilter(mode) {
   document.querySelectorAll('#quickStrip .qchip').forEach(el => el.classList.toggle('active', el.dataset.q === mode));
+  fltState.intent = mode === 'act_now' ? 'act_now' : '';
   fltState.read_status = mode === 'unread' ? 'unread' : '';
   fltState.importance = mode === 'high' ? 'high' : '';
   fltState.has_todos = mode === 'todos';
@@ -1859,7 +1901,7 @@ function resetFilters() {
   $('srcFilter').value = '';
   $('impFilter').value = '';
   $('noiseFilter').checked = false;
-  fltState = { domain: '', category: '', notice_type: '', read_status: '', importance: '', status: '', has_todos: false, date_from: '', date_to: '' };
+  fltState = { domain: '', category: '', notice_type: '', intent: '', read_status: '', importance: '', status: '', has_todos: false, date_from: '', date_to: '' };
   $('dateFrom').value = ''; $('dateTo').value = '';
   document.querySelectorAll('#domainStrip .qchip').forEach(el => el.classList.toggle('active', el.dataset.dom === ''));
   document.querySelectorAll('#ntPills .flt-pill').forEach(el => el.classList.toggle('active', el.dataset.nt === ''));
@@ -1878,6 +1920,7 @@ function buildFilterParams() {
   if (fltState.domain) p.set('domain', fltState.domain);
   if (fltState.notice_type) p.set('notice_type', fltState.notice_type);
   if (fltState.category) p.set('category', fltState.category);
+  if (fltState.intent) p.set('intent', fltState.intent);
   if (src) p.set('source', src);
   if (imp) p.set('importance', imp);
   if (fltState.date_from) p.set('date_from', fltState.date_from);
@@ -1897,6 +1940,8 @@ async function applyFilters() {
 async function loadStats() {
   const res = await api('/api/stats');
   const st = await res.json();
+  latestStats = st;
+  renderFocusStrip();
   const unread = Number(st.unread_useful || 0);
   const todos = Number(st.pending_todos || 0);
   const proc = Number(st.processing_count || 0);
@@ -2020,8 +2065,9 @@ function renderConvList() {
 
   for (const g of serverGroups) {
     const ch = Array.from(g.name)[0] || '项';
+    const isAllRead = !(g.unread_count > 0);
     rows.push(`
-      <div class="conv-row ${selectedGroupKey === g.key ? 'selected' : ''}" onclick="selectGroup('${esc(g.key)}')">
+      <div class="conv-row ${selectedGroupKey === g.key ? 'selected' : ''} ${isAllRead ? 'all-read' : ''}" onclick="selectGroup('${esc(g.key)}')">
         <div class="conv-av" style="background:${colorFor(g.name)}">
           ${esc(ch)}
           ${g.unread_count > 0 ? `<span class="conv-cnt">${g.unread_count > 99 ? '99+' : g.unread_count}</span>` : ''}
@@ -2111,7 +2157,48 @@ async function loadMoreItems() {
   await loadGroupItems(false);
 }
 
+function formatDayHeader(dayKey) {
+  if (!dayKey) return '未知日期';
+  const now = new Date();
+  const today = fmtDate(now);
+  const yest = new Date(now); yest.setDate(now.getDate() - 1);
+  const yesterday = fmtDate(yest);
+  if (dayKey === today) return '今天';
+  if (dayKey === yesterday) return '昨天';
+  const parts = dayKey.split('-');
+  if (parts.length === 3) {
+    return `${Number(parts[1])}月${Number(parts[2])}日`;
+  }
+  return dayKey;
+}
+
+function renderFocusStrip() {
+  const el = $('focusStrip');
+  if (!el) return;
+  const show = selectedGroupKey === ALL_GROUP && !$('qInput').value.trim();
+  if (!show || !latestStats) {
+    el.classList.add('hidden');
+    return;
+  }
+  const pickups = Number(latestStats.pending_pickups || 0);
+  const decisions = Number(latestStats.pending_decisions || 0);
+  const todos = Number(latestStats.pending_todos || 0);
+  const unread = Number(latestStats.unread_useful || 0);
+  const pills = [];
+  if (pickups > 0) pills.push(`<span class="focus-pill pickup" onclick="openPickupCodes()">📦 待取件 ${pickups}</span>`);
+  if (decisions > 0) pills.push(`<span class="focus-pill decision" onclick="switchView('actions');switchHubTab('decisions')">🚨 等决策 ${decisions}</span>`);
+  if (todos > 0) pills.push(`<span class="focus-pill todo" onclick="switchView('actions');switchHubTab('todos')">☑️ 待办 ${todos}</span>`);
+  if (unread > 0) pills.push(`<span class="focus-pill unread" onclick="applyQuickFilter('unread')">● 未读 ${unread}</span>`);
+  if (!pills.length) {
+    el.innerHTML = `<span class="focus-pill calm">✨ 当前无待处理事项 · 所有重点已清空</span>`;
+  } else {
+    el.innerHTML = `<span class="focus-label">今日焦点</span>${pills.join('')}`;
+  }
+  el.classList.remove('hidden');
+}
+
 function renderItems() {
+  renderFocusStrip();
   const box = $('itemsContainer');
   if (!currentItems.length) {
     box.innerHTML = `
@@ -2122,7 +2209,21 @@ function renderItems() {
     return;
   }
 
+  const dayCounts = {};
+  for (const it of currentItems) {
+    const dk = it.day_key || (it.created_at || '').slice(0, 10) || '';
+    dayCounts[dk] = (dayCounts[dk] || 0) + 1;
+  }
+  let lastDay = null;
+
   box.innerHTML = currentItems.map(it => {
+    const dk = it.day_key || (it.created_at || '').slice(0, 10) || '';
+    let dayHeaderHtml = '';
+    if (dk !== lastDay) {
+      lastDay = dk;
+      dayHeaderHtml = `<div class="day-divider"><span>${esc(formatDayHeader(dk))} · ${dayCounts[dk]} 条</span></div>`;
+    }
+
     const isExp = expandedIds.has(it.id);
     const doneSet = new Set(it.completed_actions || []);
     const ent = it.entities || {};
@@ -2137,6 +2238,14 @@ function renderItems() {
       : (it.status === 'failed'
         ? `<div class="chips"><span class="chip fail">⚠ 提取失败：${esc(it.error_message || '未知错误')}</span><button class="ghost" style="padding:2px 8px;font-size:11px" onclick="event.stopPropagation();retryItem('${esc(it.id)}')">重试</button></div>`
         : '');
+
+    // Clean metadata: skip pure numeric SMS shortcodes (e.g. 10685095295568) to reduce clutter
+    const cleanSender = (it.sender && it.sender !== it.app_name && !/^\d{5,}$/.test(it.sender.replace(/\s+/g, '')))
+      ? it.sender : '';
+    const metaParts = [shortTime(it.created_at)];
+    if (it.app_name) metaParts.push(it.app_name);
+    if (cleanSender) metaParts.push(cleanSender);
+    if (!it.app_name && !cleanSender && it.source_label) metaParts.push(it.source_label);
 
     let detailsHtml = '';
     if (isExp) {
@@ -2173,7 +2282,7 @@ function renderItems() {
           ${(entHtml || linksHtml) ? `<div class="ent-wrap">${entHtml}${linksHtml}</div>` : ''}
           ${imgHtml}
           <div class="card-foot">
-            <span>${it.is_read ? '已读' : '<b style="color:var(--danger)">● 未读</b>'}${it.received_at ? ' · 原时间 ' + esc(it.received_at) : ''}</span>
+            <span>${it.is_read ? '已读' : '<b style="color:var(--danger)">● 未读</b>'}${it.source_label ? ' · ' + esc(it.source_label) : ''}${it.received_at ? ' · 原时间 ' + esc(it.received_at) : ''}</span>
             <div style="display:flex;gap:6px">
               <button class="ghost" style="padding:2px 8px;font-size:11.5px" onclick="toggleReadSingle('${esc(it.id)}', ${!it.is_read})">${it.is_read ? '标未读' : '标已读'}</button>
               <button class="ghost" style="padding:2px 8px;font-size:11.5px" onclick="openEditModal('${esc(it.id)}')">编辑</button>
@@ -2185,19 +2294,14 @@ function renderItems() {
         </div>`;
     }
 
-    return `
-      <article class="item-card ${it.is_read ? '' : 'unread'}">
+    return `${dayHeaderHtml}
+      <article class="item-card ${it.is_read ? '' : 'unread'} ${it.is_handled ? 'handled' : ''}">
         <div class="card-head" onclick="toggleCard('${esc(it.id)}')">
           <div class="card-title-wrap">
             ${it.is_read ? '' : '<span class="unread-dot"></span>'}
             <div style="min-width:0">
               <div class="card-title">${esc(it.title)}</div>
-              <div class="card-meta-line">
-                ${esc(shortTime(it.created_at))}
-                ${it.app_name ? ' · ' + esc(it.app_name) : ''}
-                ${it.sender && it.sender !== it.app_name ? ' · ' + esc(it.sender) : ''}
-                · ${esc(it.source_label)}
-              </div>
+              <div class="card-meta-line">${esc(metaParts.join(' · '))}</div>
             </div>
           </div>
           <div class="card-head-btns" onclick="event.stopPropagation()">
@@ -2209,9 +2313,8 @@ function renderItems() {
         ${statusBanner}
         <div class="chips">
           ${renderNoticeTypeChip(it.notice_type, it.notice_type_label)}
-          ${it.domain === 'life' ? '<span class="chip dom-life">🏠 生活</span>' : (it.domain === 'dev' ? '<span class="chip dom-dev">🤖 开发</span>' : '')}
-          <span class="chip ${esc(it.importance)}">${it.importance === 'high' ? '高优先' : (it.importance === 'medium' ? '中' : '低')}</span>
-          ${it.project_name ? `<span class="chip proj">项目: ${esc(it.project_name)}</span>` : ''}
+          ${it.importance === 'high' ? '<span class="chip high">高优先</span>' : ''}
+          ${it.project_name ? `<span class="chip proj">${esc(it.project_name)}</span>` : ''}
           ${(it.category === 'pickup' || it.category === 'dev_blocked') ? `<button class="chip handled-btn ${it.is_handled ? 'done' : ''}" onclick="event.stopPropagation();toggleInboxHandled('${esc(it.id)}', ${!it.is_handled})">${it.category === 'pickup' ? (it.is_handled ? '✓ 已取件' : '标为已取') : (it.is_handled ? '✓ 已处理' : '标已处理')}</button>` : ''}
           ${it.has_image ? '<span class="chip nt-parcel">含截图</span>' : ''}
           ${codeChips}
