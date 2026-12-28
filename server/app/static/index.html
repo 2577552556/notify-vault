@@ -3,10 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#ededed" />
+  <meta name="theme-color" content="#ededed" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#14161b" media="(prefers-color-scheme: dark)" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="关键信息库" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="/icons/icon-180.png" />
@@ -609,44 +610,136 @@
     .me-row-right { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
     .me-row.logout-row { justify-content: center; color: var(--danger); font-weight: 600; }
 
+    /* Semantic Notice-Type & Domain Chips (Light + Dark Adaptive) */
+    .nt-chip { font-weight: 600; }
+    .nt-pickup       { background: #e6f8ee; color: #06ad56; }
+    .nt-parcel       { background: #f0fdfa; color: #0f766e; }
+    .nt-meeting      { background: #eef2ff; color: #4f46e5; }
+    .nt-travel       { background: #e0f2fe; color: #0284c7; }
+    .nt-bill         { background: #fffbeb; color: #b45309; }
+    .nt-chat         { background: #eff6ff; color: #2563eb; }
+    .nt-otp          { background: #f3f4f6; color: #4b5563; }
+    .nt-ad           { background: #fff1f2; color: #be123c; }
+    .nt-dev_decision { background: #fef2f2; color: #dc2626; }
+    .nt-dev_progress { background: #f1f5f9; color: #475569; }
+    .nt-system       { background: #f3f4f6; color: #374151; }
+    .nt-memo         { background: #f5f3ff; color: #7c3aed; }
+    .dom-life        { background: #e6f8ee; color: #06ad56; }
+    .dom-dev         { background: #eef2ff; color: #4f46e5; }
+    .qchip.pickup-cta { background: #e6f8ee; color: #06ad56; border-color: #9be5bc; font-weight: 600; }
+    .handled-btn {
+      cursor: pointer; border: 1px solid #86efac; background: #ecfdf5; color: #06ad56; font-weight: 600;
+    }
+    .handled-btn.done {
+      border-color: #d1d5db; background: #f3f4f6; color: #6b7280; font-weight: 500;
+    }
+
     /* Native macOS & iOS Dark Mode */
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #161618;
-        --panel: #1e1e22;
-        --side: #1c1c1e;
-        --hover: #2c2c2e;
-        --active: #343438;
-        --border: #2e2e32;
+        color-scheme: dark;
+        --bg: #0f1115;
+        --panel: #181a20;
+        --card-bg: #181a20;
+        --side: #14161b;
+        --hover: #22252e;
+        --active: #2a2e39;
+        --border: #282c36;
         --text: #f3f4f6;
         --muted: #9ca3af;
-        --user-bubble: #1b5e36;
+        --green: #10c967;
+        --green-dark: #22d677;
+        --user-bubble: #165232;
       }
-      body, #loginView { background: var(--bg); color: var(--text); }
+      html, body { background: var(--bg); color: var(--text); }
+      #loginView {
+        background: radial-gradient(circle at top, #13281d 0%, #0f1115 62%);
+        color: var(--text);
+      }
       .login-card, .panel-card, .item-card, .ai-drawer, .modal-box, .m-sheet-group, .m-sheet-item {
         background: var(--panel); color: var(--text); border-color: var(--border);
       }
-      .topbar, .side-head, .m-list-header, .ai-head, .filter-panel, .side-footer {
-        background: #1c1c1e; border-color: var(--border); color: var(--text);
+      .login-card, .modal-box { box-shadow: 0 18px 44px rgba(0, 0, 0, .55); }
+      .item-card { box-shadow: 0 1px 3px rgba(0, 0, 0, .28); }
+      .item-card.unread { border-left-color: var(--green); background: #1a2120; }
+      .topbar, .side-head, .m-list-header, .ai-head, .filter-panel, .side-footer, .quick-strip, .ai-composer {
+        background: var(--side); border-color: var(--border); color: var(--text);
       }
-      .m-sheet { background: #161618; }
+      #domainStrip { border-bottom-color: var(--border) !important; }
+      .m-sheet { background: var(--bg); }
+      .m-sheet-mask, .modal-mask { background: rgba(0, 0, 0, .62); }
       .conv-col, .conv-row { background: var(--side); border-color: var(--border); }
       .conv-row:hover { background: var(--hover); }
       .conv-row.selected { background: var(--active); }
+      .conv-cnt { border-color: var(--side); }
+
       input, select, textarea, .search-input, .flt-toggle, button.ghost, button.subtle {
-        background: #27272a; color: var(--text); border-color: #3f3f46;
+        background: #22252e; color: var(--text); border-color: #343846;
       }
+      input::placeholder, textarea::placeholder { color: #6b7280; }
+      button.ghost:hover, button.subtle:hover, .flt-toggle:hover { background: #2c303c; }
+      button.danger { border-color: rgba(250, 81, 81, .38); color: #f87171; }
+      button.danger:hover { background: rgba(250, 81, 81, .14); }
+
+      .seg-tabs { background: #22252e; border: 1px solid var(--border); }
+      .seg-tab { color: var(--muted); }
+      .seg-tab.active { background: #303543; color: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .35); }
+
       .chip, .ent-pill, .qchip, .flt-pill, .qp-chip {
-        background: #27272a; color: #d4d4d8; border-color: #3f3f46;
+        background: #23262f; color: #d1d5db; border-color: #343846;
       }
-      .raw-box, .md-pre { background: #121214; color: #e5e7eb; border-color: var(--border); }
-      .ai-bubble { background: #27272a; color: var(--text); }
-      .ai-msg.user .ai-bubble { background: var(--user-bubble); color: #ecfdf5; }
-      .rail { background: rgba(24, 24, 27, 0.94); border-color: var(--border); }
+      .qchip.active, .flt-pill.active, .flt-toggle.active {
+        background: rgba(16, 201, 103, .18); color: #4ade80; border-color: rgba(16, 201, 103, .42);
+      }
+      .qchip.pickup-cta {
+        background: rgba(16, 201, 103, .16); color: #4ade80; border-color: rgba(16, 201, 103, .42);
+      }
+      .chip.high { background: rgba(239, 68, 68, .18); color: #f87171; }
+      .chip.medium { background: rgba(245, 158, 11, .18); color: #fbbf24; }
+      .chip.code { background: rgba(16, 201, 103, .16); color: #4ade80; border-color: rgba(16, 201, 103, .38); }
+      .chip.proj { background: rgba(168, 85, 247, .18); color: #c084fc; }
+      .chip.proc { background: rgba(59, 130, 246, .20); color: #60a5fa; }
+      .chip.fail { background: rgba(249, 115, 22, .20); color: #fb923c; }
+
+      .nt-pickup       { background: rgba(16, 201, 103, .18); color: #4ade80; }
+      .nt-parcel       { background: rgba(20, 184, 166, .18); color: #2dd4bf; }
+      .nt-meeting      { background: rgba(99, 102, 241, .22); color: #a5b4fc; }
+      .nt-travel       { background: rgba(14, 165, 233, .20); color: #38bdf8; }
+      .nt-bill         { background: rgba(245, 158, 11, .18); color: #fbbf24; }
+      .nt-chat         { background: rgba(59, 130, 246, .20); color: #60a5fa; }
+      .nt-otp          { background: rgba(148, 163, 184, .18); color: #cbd5e1; }
+      .nt-ad           { background: rgba(244, 63, 94, .18); color: #fb7185; }
+      .nt-dev_decision { background: rgba(239, 68, 68, .22); color: #f87171; }
+      .nt-dev_progress { background: rgba(148, 163, 184, .16); color: #94a3b8; }
+      .nt-system       { background: rgba(148, 163, 184, .16); color: #cbd5e1; }
+      .nt-memo         { background: rgba(168, 85, 247, .20); color: #c084fc; }
+      .dom-life        { background: rgba(16, 201, 103, .15); color: #4ade80; }
+      .dom-dev         { background: rgba(99, 102, 241, .20); color: #a5b4fc; }
+      .handled-btn     { background: rgba(16, 201, 103, .16); color: #4ade80; border-color: rgba(16, 201, 103, .42); }
+      .handled-btn.done { background: #23262f; color: #9ca3af; border-color: #343846; }
+
+      .card-summary, .kp-list, .todo-item, .form-row label, .hub-row { color: #d1d5db; }
+      .hub-row, .card-details { border-color: var(--border); }
+      .code-big { color: #4ade80; }
+      .dropzone { background: #14161b; border-color: #383d4d; color: var(--muted); }
+      .dropzone:hover { border-color: var(--green); color: #4ade80; }
+      .raw-box, .md-pre { background: #111318; color: #e5e7eb; border-color: var(--border); }
+      .md-render code { background: #23262f; color: #e5e7eb; }
+      .md-render pre { background: #111318; border: 1px solid var(--border); }
+      .md-render blockquote { border-left-color: var(--green); color: var(--muted); }
+      .ai-bubble { background: #22252e; color: var(--text); border-color: #303543; }
+      .ai-msg.user .ai-bubble { background: var(--user-bubble); color: #ecfdf5; border-color: transparent; }
+      .m-install-banner { background: rgba(16, 201, 103, .14); border-color: rgba(16, 201, 103, .34); color: #bbf7d0; }
+      .m-install-banner button { color: #bbf7d0; }
+      .rail { background: rgba(18, 20, 26, 0.94); border-color: var(--border); }
+      .rail-btn { color: #9ca3af; }
+      .rail-btn.active { color: var(--green); }
       .m-list-title, .m-hdr-btn { color: var(--text); }
+      .me-hero { box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
       .me-kpi, .me-card, .me-group { background: var(--panel); border-color: var(--border); }
       .me-row { color: var(--text); border-color: var(--border); }
       .me-row:hover { background: var(--hover); }
+      #toast { background: rgba(34, 37, 46, .96); border: 1px solid #3a3f4f; color: #f9fafb; }
     }
   </style>
 </head>
@@ -751,7 +844,7 @@
 
       <div class="quick-strip" id="quickStrip">
         <span class="qchip active" data-q="all" onclick="applyQuickFilter('all')">全部</span>
-        <span class="qchip" style="background:#e6f8ee;color:#06ad56;border-color:#9be5bc;font-weight:600" onclick="openPickupCodes()">📦 取件码</span>
+        <span class="qchip pickup-cta" onclick="openPickupCodes()">📦 取件码</span>
         <span class="qchip" data-q="unread" onclick="applyQuickFilter('unread')">仅未读</span>
         <span class="qchip" data-q="high" onclick="applyQuickFilter('high')">高优先</span>
         <span class="qchip" data-q="todos" onclick="applyQuickFilter('todos')">含待办</span>
@@ -827,7 +920,7 @@
           </select>
         </div>
         <div class="flt-row" style="display:flex;justify-content:space-between;align-items:center">
-          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;color:#4b5563">
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;color:var(--muted)">
             <input id="noiseFilter" type="checkbox" onchange="applyFilters()" /> 包含验证码/广告
           </label>
           <button class="ghost" style="padding:2px 8px;font-size:11px" onclick="resetFilters()">重置</button>
@@ -1235,8 +1328,9 @@ const NOTICE_TYPE_META = {
 };
 
 function renderNoticeTypeChip(nt, fallbackLabel) {
-  const m = NOTICE_TYPE_META[nt] || { icon: '🔔', label: fallbackLabel || nt || '通知', bg: '#f3f4f6', fg: '#374151' };
-  return `<span class="chip" style="background:${m.bg};color:${m.fg};font-weight:600">${m.icon} ${esc(m.label)}</span>`;
+  const m = NOTICE_TYPE_META[nt] || { icon: '🔔', label: fallbackLabel || nt || '通知' };
+  const cls = NOTICE_TYPE_META[nt] ? `nt-${nt}` : 'nt-system';
+  return `<span class="chip nt-chip ${cls}">${m.icon} ${esc(m.label)}</span>`;
 }
 
 function toast(msg) {
@@ -2084,11 +2178,11 @@ function renderItems() {
         ${statusBanner}
         <div class="chips">
           ${renderNoticeTypeChip(it.notice_type, it.notice_type_label)}
-          ${it.domain === 'life' ? '<span class="chip" style="background:#e6f8ee;color:#06ad56">🏠 生活</span>' : (it.domain === 'dev' ? '<span class="chip" style="background:#eef2ff;color:#4f46e5">🤖 开发</span>' : '')}
+          ${it.domain === 'life' ? '<span class="chip dom-life">🏠 生活</span>' : (it.domain === 'dev' ? '<span class="chip dom-dev">🤖 开发</span>' : '')}
           <span class="chip ${esc(it.importance)}">${it.importance === 'high' ? '高优先' : (it.importance === 'medium' ? '中' : '低')}</span>
           ${it.project_name ? `<span class="chip proj">项目: ${esc(it.project_name)}</span>` : ''}
-          ${(it.category === 'pickup' || it.category === 'dev_blocked') ? `<button class="chip" style="cursor:pointer;border:1px solid ${it.is_handled ? '#d1d5db' : '#86efac'};background:${it.is_handled ? '#f3f4f6' : '#ecfdf5'};color:${it.is_handled ? '#6b7280' : '#06ad56'};font-weight:600" onclick="event.stopPropagation();toggleInboxHandled('${esc(it.id)}', ${!it.is_handled})">${it.category === 'pickup' ? (it.is_handled ? '✓ 已取件' : '标为已取') : (it.is_handled ? '✓ 已处理' : '标已处理')}</button>` : ''}
-          ${it.has_image ? '<span class="chip" style="background:#f0fdfa;color:#0f766e">含截图</span>' : ''}
+          ${(it.category === 'pickup' || it.category === 'dev_blocked') ? `<button class="chip handled-btn ${it.is_handled ? 'done' : ''}" onclick="event.stopPropagation();toggleInboxHandled('${esc(it.id)}', ${!it.is_handled})">${it.category === 'pickup' ? (it.is_handled ? '✓ 已取件' : '标为已取') : (it.is_handled ? '✓ 已处理' : '标已处理')}</button>` : ''}
+          ${it.has_image ? '<span class="chip nt-parcel">含截图</span>' : ''}
           ${codeChips}
         </div>
         <div class="card-summary ${isExp ? '' : 'clamp'}" onclick="toggleCard('${esc(it.id)}')">${esc(it.summary)}</div>
@@ -2649,7 +2743,7 @@ async function loadActionHub() {
             <div style="min-width:0;flex:1">
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <div class="code-big" style="font-size:21px;letter-spacing:.5px">${esc(c.code)}</div>
-                ${c.is_handled ? '<span class="chip">已取件</span>' : '<span class="chip" style="background:#e6f8ee;color:#06ad56;font-weight:600">待取件</span>'}
+                ${c.is_handled ? '<span class="chip">已取件</span>' : '<span class="chip nt-pickup">待取件</span>'}
               </div>
               <div style="font-weight:500;margin-top:3px">${esc(c.title)}</div>
               <div style="font-size:12px;color:var(--muted);margin-top:2px">
@@ -2693,7 +2787,7 @@ async function loadActionHub() {
         <div class="hub-row" style="${d.is_handled ? 'opacity:.55' : ''}">
           <div style="min-width:0;flex:1">
             <div style="font-weight:600">${esc(d.title)}</div>
-            <div style="font-size:12.5px;color:#374151;margin-top:3px">${esc(d.summary)}</div>
+            <div style="font-size:12.5px;color:var(--muted);margin-top:3px">${esc(d.summary)}</div>
             <div style="font-size:11.5px;color:var(--muted);margin-top:3px">${esc(d.group_key)} · ${esc(shortTime(d.created_at))}</div>
           </div>
           <button class="ghost" style="padding:5px 10px;font-size:12px;flex-shrink:0" onclick="toggleItemHandled('${esc(d.item_id)}', ${!d.is_handled})">${d.is_handled ? '恢复' : '已处理'}</button>
@@ -2851,14 +2945,14 @@ async function loadGuide() {
     </div>
     <div class="panel-card">
       <h3 style="margin-top:0">2. iPhone 采集（推荐：原生 iOS App + AppIntent）</h3>
-      <ul style="font-size:13px;line-height:1.7;color:#374151">
+      <ul style="font-size:13px;line-height:1.7;color:var(--text)">
         <li><b>系统分享秒存</b>：安装 iOS 客户端后，在微信、相册、Safari 点系统「分享」→「关键信息库」即可 0.5 秒归档。</li>
         <li><b>原生快捷指令动作（免写 URL / JSON）</b>：在「快捷指令 → 自动化 → 收到信息 / 收到邮件」中直接搜索动作「存入关键信息库」，也可绑到 iPhone 操作按钮一键截屏归档。</li>
       </ul>
     </div>
     <div class="panel-card">
       <h3 style="margin-top:0">3. Mac 通知自动捕获</h3>
-      <p style="font-size:13px;color:#374151">使用新版 macOS <b>VaultClient</b>（菜单栏常驻），在 <code>偏好设置 (⌘,)</code> 中填入服务器地址和 <code>VAULT_TOKEN</code> 并勾选「自动捕获 Mac 通知」，即可本地监听系统通知中心并过滤上报，无需折腾快捷指令。</p>
+      <p style="font-size:13px;color:var(--text)">使用新版 macOS <b>VaultClient</b>（菜单栏常驻），在 <code>偏好设置 (⌘,)</code> 中填入服务器地址和 <code>VAULT_TOKEN</code> 并勾选「自动捕获 Mac 通知」，即可本地监听系统通知中心并过滤上报，无需折腾快捷指令。</p>
     </div>
     <div class="panel-card">
       <h3 style="margin-top:0">4. 通用 Webhook（Android SmsForwarder / 自动化脚本）</h3>
