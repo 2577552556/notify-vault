@@ -1058,13 +1058,28 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
     }
 
     @objc private func toggleAXObserver() {
+        if MacVaultPrefs.shared.axObserverEnabled && !DailyChatCollector.isAccessibilityTrusted(prompt: false) {
+            _ = DailyChatCollector.isAccessibilityTrusted(prompt: true)
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
+            postDesktopNotification(
+                title: "请重新授权辅助功能",
+                body: "在「系统设置 → 隐私与安全性 → 辅助功能」中先关闭再重新开启 VaultClient，3 秒内自动恢复双轨旁观。"
+            )
+            DailyChatCollector.shared.emitStatus()
+            return
+        }
         let next = !MacVaultPrefs.shared.axObserverEnabled
         MacVaultPrefs.shared.axObserverEnabled = next
         axObserverMenuItem?.state = next ? .on : .off
         if next && !DailyChatCollector.isAccessibilityTrusted(prompt: true) {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
             postDesktopNotification(
                 title: "请授权辅助功能",
-                body: "在「系统设置 → 隐私与安全性 → 辅助功能」勾选「关键信息库」即可静默旁观免打扰群与己方回复。"
+                body: "在「系统设置 → 隐私与安全性 → 辅助功能」勾选 VaultClient 即可静默旁观微信/企微对话。"
             )
         }
         DailyChatCollector.shared.refreshConfig()

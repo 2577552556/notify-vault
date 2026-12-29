@@ -57,10 +57,12 @@ final class DailyChatCollector {
 
     // Common WeChat / WeCom chrome labels to ignore when reading AX tree
     private static let axNoiseLabels: Set<String> = [
-        "微信", "企业微信", "搜索", "发送", "语音", "表情", "文件", "截图", "聊天记录",
-        "视频通话", "语音通话", "通讯录", "收藏", "朋友圈", "看一看", "搜一搜", "小程序",
-        "工作台", "文档", "日程", "邮件", "会议", "微盘", "汇报", "审批", "打卡",
-        "已读", "未读", "全部已读", "消息免打扰", "置顶聊天", "折叠置顶聊天", "关闭", "最小化", "全屏",
+        "微信", "企业微信", "搜索", "发送", "发送(S)", "语音", "表情", "文件", "截图", "聊天记录",
+        "聊天文件", "视频通话", "语音通话", "通讯录", "收藏", "朋友圈", "看一看", "搜一搜", "小程序",
+        "视频号", "消息", "工作台", "文档", "日程", "邮件", "会议", "微盘", "汇报", "审批", "打卡",
+        "已读", "未读", "全部已读", "消息免打扰", "置顶聊天", "折叠置顶聊天", "折叠的聊天", "折叠的群聊",
+        "关闭", "最小化", "全屏", "缩放", "更多", "设置", "锁定", "手机", "置顶", "隐藏",
+        "图片", "语音消息", "撤回", "引用", "转发", "多选", "删除", "复制", "翻译", "搜狗",
     ]
 
     private init() {
@@ -84,6 +86,12 @@ final class DailyChatCollector {
             self,
             selector: #selector(handleSystemWake),
             name: NSWorkspace.didWakeNotification,
+            object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleAppActivated(_:)),
+            name: NSWorkspace.didActivateApplicationNotification,
             object: nil
         )
         emitStatus()
@@ -145,15 +153,34 @@ final class DailyChatCollector {
 
     // MARK: - Track 2: Passive macOS Accessibility Read-Only Observer
 
+    private var lastKnownAXTrust: Bool?
+
     private func startAccessibilityTimer() {
-        axTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+        axTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+            self?.sampleFrontmostChatWindow()
+        }
+    }
+
+    @objc private func handleAppActivated(_ note: Notification) {
+        guard MacVaultPrefs.shared.axObserverEnabled else { return }
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              let bid = app.bundleIdentifier,
+              Self.isChatBundleID(bid) != nil else {
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             self?.sampleFrontmostChatWindow()
         }
     }
 
     private func sampleFrontmostChatWindow() {
         guard MacVaultPrefs.shared.axObserverEnabled else { return }
-        guard Self.isAccessibilityTrusted(prompt: false) else { return }
+        let trusted = Self.isAccessibilityTrusted(prompt: false)
+        if lastKnownAXTrust != trusted {
+            lastKnownAXTrust = trusted
+            emitStatus()
+        }
+        guard trusted else { return }
         guard let front = NSWorkspace.shared.frontmostApplication,
               let bid = front.bundleIdentifier,
               let appName = Self.isChatBundleID(bid) else {
@@ -166,12 +193,27 @@ final class DailyChatCollector {
         }
     }
 
+    private func resolveChatWindow(appEl: AXUIElement) -> AXUIElement? {
+        var winRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
+           let winObj = winRef {
+            return (winObj as! AXUIElement)
+        }
+        if AXUIElementCopyAttributeValue(appEl, kAXMainWindowAttribute as CFString, &winRef) == .success,
+           let winObj = winRef {
+            return (winObj as! AXUIElement)
+        }
+        var winsRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &winsRef) == .success,
+           let wins = winsRef as? [AXUIElement], let first = wins.first {
+            return first
+        }
+        return nil
+    }
+
     private func readVisibleChatAX(pid: pid_t, appName: String) {
         let appEl = AXUIElementCreateApplication(pid)
-        var winRef: CFTypeRef?
-        let err = AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winRef)
-        guard err == .success, let winObj = winRef else { return }
-        let winEl = winObj as! AXUIElement
+        guard let winEl = resolveChatWindow(appEl: appEl) else { return }
 
         var winTitleRef: CFTypeRef?
         var chatTitle = ""
@@ -185,16 +227,17 @@ final class DailyChatCollector {
 
         var collectedTexts: [String] = []
         var visited = 0
-        collectAXTexts(element: winEl, depth: 0, maxDepth: 11, maxNodes: 420, visited: &visited, output: &collectedTexts)
+        collectAXTexts(element: winEl, depth: 0, maxDepth: 16, maxNodes: 900, visited: &visited, output: &collectedTexts)
 
         guard !collectedTexts.isEmpty else { return }
 
-        // If window title was generic ("微信"/"企业微信"), look for a likely chat header near the top
+        // If window title was generic ("微信"/"企业微信"), use a clear bucket name
         if chatTitle.isEmpty {
             chatTitle = "\(appName) 窗口记录"
         }
 
         let now = Date()
+        let prevCount = buffer.count
         for line in collectedTexts {
             appendMessageLocked(
                 app: appName,
@@ -205,8 +248,10 @@ final class DailyChatCollector {
                 date: now
             )
         }
-        saveBufferToDiskLocked()
-        DispatchQueue.main.async { [weak self] in self?.emitStatus() }
+        if buffer.count != prevCount {
+            saveBufferToDiskLocked()
+            DispatchQueue.main.async { [weak self] in self?.emitStatus() }
+        }
     }
 
     private func collectAXTexts(
@@ -225,13 +270,33 @@ final class DailyChatCollector {
             ? (roleRef as? String ?? "")
             : ""
 
-        if role == (kAXStaticTextRole as String) || role == (kAXTextAreaRole as String) {
-            var valRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valRef) == .success,
-               let text = valRef as? String {
-                let cleaned = cleanLine(text)
-                if isUsefulChatLine(cleaned) && !output.contains(cleaned) {
-                    output.append(cleaned)
+        let textRoles: Set<String> = [
+            kAXStaticTextRole as String,
+            kAXTextAreaRole as String,
+            "AXCell",
+            "AXRow",
+            "AXGroup",
+            "AXLink",
+            "AXWebArea",
+        ]
+        if textRoles.contains(role) || role == (kAXButtonRole as String) {
+            let attrs: [CFString] = [
+                kAXValueAttribute as CFString,
+                kAXTitleAttribute as CFString,
+                kAXDescriptionAttribute as CFString,
+            ]
+            for attr in attrs {
+                var valRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(element, attr, &valRef) == .success,
+                   let raw = valRef as? String {
+                    let lines = raw.components(separatedBy: .newlines)
+                    for part in lines {
+                        let cleaned = cleanLine(part)
+                        let minLen = (role == (kAXButtonRole as String)) ? 6 : 2
+                        if cleaned.count >= minLen && isUsefulChatLine(cleaned) && !output.contains(cleaned) {
+                            output.append(cleaned)
+                        }
+                    }
                 }
             }
         }
@@ -502,8 +567,16 @@ final class DailyChatCollector {
         var count = 0
         queue.sync { count = buffer.count }
         let timeStr = MacVaultPrefs.shared.dailyChatSyncTime
-        let axOn = MacVaultPrefs.shared.axObserverEnabled && Self.isAccessibilityTrusted(prompt: false)
-        let mode = axOn ? "双轨" : "通知轨"
+        let axEnabled = MacVaultPrefs.shared.axObserverEnabled
+        let axTrusted = Self.isAccessibilityTrusted(prompt: false)
+        let mode: String
+        if axEnabled && axTrusted {
+            mode = "双轨已就绪"
+        } else if axEnabled && !axTrusted {
+            mode = "需重授辅助功能"
+        } else {
+            mode = "仅通知轨"
+        }
         let text = "每日微信/企微(\(mode))：已缓冲 \(count) 条 · \(timeStr) 同步"
         DispatchQueue.main.async { [weak self] in
             self?.onStatusUpdate?(text)
